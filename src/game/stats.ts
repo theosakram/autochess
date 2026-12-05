@@ -37,13 +37,13 @@ export interface Stats {
   castMult: number; // placeholder skill damage = ap x castMult, for units without a real skill
   skillAmp: number; // skill damage (real skills and the placeholder cast) x (1 + skillAmp)
   lifesteal: number; // share of basic-attack damage healed back
-  masterstroke: number; // Weapon Master: every WEAPON_MASTER.every-th basic attack deals x (1 + masterstroke); 0: none
-  masterPen: number; // a Masterstroke ignores this share of armor and magic resist (0..1), on top of penetration
-  masterSteal: number; // a Masterstroke heals for this share of its damage, on top of lifesteal
   spellLifesteal: number; // share of all other damage dealt healed back
   range: number;
   attackTicks: number; // base ticks between attacks
   attackSpeed: number; // multiplier on attack rate: 1.25 attacks 25% more often
+  // Locked attack speed (Kimmie): it stays at 1, and every change to it moves magic attack instead, by this much per
+  // 1.0 (its base magic attack): +1% attack speed = +1% of base magic attack. Slows lower it the same way.
+  speedLock: number; // 0: a normal unit
 }
 
 // Ticks between attacks, after attack speed.
@@ -87,13 +87,11 @@ export function baseStats(def: UnitDef, star: Star | 4, scale = 1): Stats {
     castMult: CAST_MULT,
     skillAmp: 0,
     lifesteal: 0,
-    masterstroke: 0,
-    masterPen: 0,
-    masterSteal: 0,
     spellLifesteal: 0,
     range: def.range,
     attackTicks: set?.attackTicks ? set.attackTicks[Math.min(star, 3) - 1] : def.attackTicks,
     attackSpeed: 1,
+    speedLock: def.lockedSpeed ? pick(def.ap, set?.ap) : 0,
   };
 }
 
@@ -105,6 +103,10 @@ export function applyMods(base: Stats, mods: StatMod[]): Stats {
     if (m.pct) pct[m.stat] = (pct[m.stat] ?? 0) + m.pct;
   }
   for (const [stat, p] of Object.entries(pct) as [StatKey, number][]) out[stat] *= 1 + p;
+  if (out.speedLock) {
+    out.ap += out.speedLock * (out.attackSpeed - 1);
+    out.attackSpeed = 1;
+  }
   out.hp = Math.round(out.hp);
   out.atk = Math.round(out.atk);
   out.ap = Math.round(out.ap);

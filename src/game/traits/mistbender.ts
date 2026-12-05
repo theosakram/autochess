@@ -10,6 +10,7 @@ export const mistbender: TraitDef = {
   id: 'mistbender',
   name: 'Mistbender',
   kind: 'faction',
+  seasons: [7, 8], // unchanged in season 8
   breakpoints: [1, 3], // a single Mistbender already earns coins
   desc: 'Fielding any Mistbender opens the Mist Shop beside the board. Every time a Mistbender uses its skill, gain {coins} Mist coins.',
   values: () => ({ coins: MISTBENDER.coinsPerSkill.map(String) }),

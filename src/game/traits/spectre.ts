@@ -1,6 +1,7 @@
 import { pct } from './format';
 import type { TraitDef } from './types';
 import { UNITS } from '../units';
+import { unitSeasons } from '../seasons';
 
 // Per level, index 0 = first breakpoint. Tune with `bun run balance`.
 export const SPECTRE = {
@@ -18,6 +19,7 @@ export const spectre: TraitDef = {
   id: 'spectre',
   name: 'Spectre',
   kind: 'faction',
+  seasons: [7, 8],
   breakpoints: [2, 4, 6, 10],
   desc:
     'Spectres deal +{amp} damage. Two-starring a Spectre of up to {gift} gold conjures a free Spectre one cost higher. ' +
@@ -37,7 +39,10 @@ export const spectre: TraitDef = {
   onPromote(level, def, star) {
     if (star !== 2 || !SPECTRE.giftTiers.slice(0, level).flat().includes(def.tier)) return null;
     if (def.tier === 5) return { unlock: SPECTRE.boss, gift: [SPECTRE.boss] };
-    const higher = spectres().filter((u) => u.tier > def.tier && u.tier < 7);
+    // Only a Spectre of the promoted one's season(s), so a season 8 Spectre never conjures a season 7-only one.
+    // shortcut: a Spectre in both seasons draws from both; pass the match's season once matches can be played in another.
+    const seasons = unitSeasons(def);
+    const higher = spectres().filter((u) => u.tier > def.tier && u.tier < 7 && unitSeasons(u).some((s) => seasons.includes(s)));
     const next = Math.min(...higher.map((u) => u.tier));
     return { gift: higher.filter((u) => u.tier === next).map((u) => u.id) };
   },

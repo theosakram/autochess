@@ -1,4 +1,6 @@
 import { canClaimToBoard, gainUnit, giveTwoStar } from './actions';
+import { freeCell } from './mount';
+import { seasonOf } from './seasons';
 import { powersOf } from './commanders';
 import type { DemonAltarPower } from './commanders';
 import { CHEST_OFFER, POWER_TIERS } from './config';
@@ -86,7 +88,7 @@ const orb = (kind: 'faction' | 'role'): AltarReward => ({
   kind: `${kind}Orb`,
   short: `${kind === 'faction' ? 'Faction' : 'Role'} orb`,
   give(state, p) {
-    const offer = shuffle(state, orbTraits(kind)).slice(0, 3);
+    const offer = shuffle(state, orbTraits(seasonOf(state), kind)).slice(0, 3);
     if (p.factionOrbOffer?.length) giveFactionOrb(state, p, offer[0]);
     else p.factionOrbOffer = offer;
     return `a ${kind} orb`;
@@ -105,9 +107,9 @@ export const ALTAR_REWARDS: Record<PowerTier, AltarReward[]> = {
       kind: 'star',
       short: '2★ 1g hero',
       give(state, p) {
-        const defs = Object.values(UNIT_BY_ID).filter((u) => u.tier === 1 && u.shop !== false && !u.locked && !u.piece);
+        const defs = Object.values(UNIT_BY_ID).filter((u) => u.tier === 1 && u.id in state.pool && !u.locked && !u.piece);
         const def = defs[nextInt(state, defs.length)];
-        if (!p.bench.includes(null) && !p.board.includes(null)) {
+        if (!p.bench.includes(null) && freeCell(p.board) < 0) {
           p.gold += 3;
           return '3 gold (no room for the hero)';
         }

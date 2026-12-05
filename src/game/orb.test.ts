@@ -17,11 +17,11 @@ function newGame(): GameState {
 
 describe('Magic Orb', () => {
   test("offers the unit's own traits plus one random other, the same every time", () => {
-    const opts = orbOptions(1234, 'lance');
+    const opts = orbOptions(1234, 'lance', 7);
     expect(opts.slice(0, 2)).toEqual(UNIT_BY_ID.lance.traits);
     expect(opts).toHaveLength(3);
     expect(UNIT_BY_ID.lance.traits).not.toContain(opts[2]);
-    expect(orbOptions(1234, 'lance')).toEqual(opts);
+    expect(orbOptions(1234, 'lance', 7)).toEqual(opts);
   });
 
   test('handed out on the fixed rounds', () => {
@@ -60,7 +60,7 @@ describe('Magic Orb', () => {
     const p = state.players[0];
     p.orbs.push(42);
     p.board[0] = { uid: 900, defId: 'lance', star: 1 };
-    const extra = orbOptions(42, 'lance')[2];
+    const extra = orbOptions(42, 'lance', 7)[2];
     applyAction(state, p.id, { type: 'useOrb', unit: 900, trait: extra });
     expect(traitCounts(p.board, p.orb)[extra]).toBe(1);
   });
@@ -71,7 +71,7 @@ describe('Magic Orb', () => {
     p.board[0] = { uid: 900, defId: 'lance', star: 1 };
     expect(applyAction(state, p.id, { type: 'useOrb', unit: 900, trait: 'gustiwana' }).ok).toBe(false);
     p.orbs.push(42);
-    const notOffered = ['hunter', 'stargazer', 'deadeye'].find((t) => !orbOptions(42, 'lance').includes(t))!;
+    const notOffered = ['hunter', 'stargazer', 'deadeye'].find((t) => !orbOptions(42, 'lance', 7).includes(t))!;
     expect(applyAction(state, p.id, { type: 'useOrb', unit: 900, trait: notOffered }).ok).toBe(false);
   });
 });
@@ -94,9 +94,9 @@ describe('merging keeps items', () => {
 
 describe('random faction/role orb rewards', () => {
   test('only traits with a 6 breakpoint', () => {
-    for (const small of ['phasewarper', 'scavenger', 'storyweaver', 'mooneater', 'mistbender']) expect(orbTraits()).not.toContain(small);
-    for (const id of orbTraits()) expect(TRAITS[id].breakpoints).toContain(6);
-    expect(orbTraits('faction').every((id) => TRAITS[id].kind === 'faction')).toBe(true);
-    expect(orbTraits('role').every((id) => TRAITS[id].kind === 'role')).toBe(true);
+    for (const small of ['phasewarper', 'scavenger', 'storyweaver', 'mooneater', 'mistbender']) expect(orbTraits(7)).not.toContain(small);
+    for (const id of orbTraits(7)) expect(TRAITS[id].breakpoints).toContain(6);
+    expect(orbTraits(7, 'faction').every((id) => TRAITS[id].kind === 'faction')).toBe(true);
+    expect(orbTraits(7, 'role').every((id) => TRAITS[id].kind === 'role')).toBe(true);
   });
 });

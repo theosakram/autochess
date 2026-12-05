@@ -1,4 +1,5 @@
 import { powersOf } from './commanders';
+import { seasonOf } from './seasons';
 import { POWER_TIERS } from './config';
 import { biggestTrait, traitHeroes } from './cyclops';
 import { giveChest, giveFactionOrb } from './powerCards';
@@ -31,7 +32,7 @@ export function openTreasure(state: GameState, p: Player): string {
   switch (nextInt(state, 4)) {
     case 0: {
       // Factions and roles in one pile, as Prime Selection's (6-breakpoint traits only).
-      const pile = orbTraits();
+      const pile = orbTraits(seasonOf(state));
       const trait = pile[nextInt(state, pile.length)];
       giveFactionOrb(state, p, trait);
       text = `a ${TRAITS[trait].name} orb`;

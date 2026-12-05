@@ -11,6 +11,7 @@ export const cultOfFire: TraitDef = {
   id: 'cultoffire',
   name: 'Cult of Fire',
   kind: 'faction',
+  seasons: [7, 8], // unchanged in season 8
   breakpoints: [2, 4, 6, 10],
   desc:
     `Cult of Fire units' basic attacks set the target burning: {burn} of its max HP per second as magic damage for ${BURN_SECONDS}s. ` +

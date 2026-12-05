@@ -1,10 +1,13 @@
+import { applyMods } from './stats';
+import { CELLS } from './mount';
+import { punchZone } from './skills/fireDragonFist';
 import { describe, expect, test } from 'bun:test';
 import { simulateCombat } from './combat';
 import { MAX_COMBAT_TICKS, TICKS_PER_SECOND } from './config';
 import { createGame } from './game';
 import { dist, GRID_H, GRID_W, type Point } from './grid';
 import { JIMAT } from './items';
-import { KERIS_SLASH, PARTY_CRASHER, ahead3x3, beyond, coneAhead, coneBehind, facingStrip, lineThrough, wideLine, SPECTRAL_CATACLYSM, BEAM_DIRS, beamCells, STALKERS_MARK, FATE_THREAD, SOUTHERN_TIDE, SUMPAH_PALAPA, CRATER_FALL, BLADE_DESCENT, WANDERERS_VOLLEY, STORM_FISTS, PHANTOM_STEP, PRAJURITS_OATH, WYRM_FRENZY, ALTAR_SPARK, ASH_STORM, ASHEN_WALL, CRYPT_SEAL, DRAGONS_DOMINION, UNDYING_FURY, SKY_REAP, DRAKE_REND, KINDLE_TWICE, DREAD_DESCENT, PYRE_BLAST, PUPPET_SNARE, THUNDER_WHIRL, COMET_LUNGE, COMMANDERS_MARK, ZODIAC_SLAM, STARWARD, ETHER_BEAM, GRAVE_WHISPER, bestLine, GALE_SHOT, SHADE_BOLTS, STORM_FLURRY, TALES_END, within, MYTH_MADE_FLESH, INKED_STRIKE, UNFOLDING_TALE, MIST_BOOMERANG, MIST_WARD, MISTY_JAB, pathTo, TIDAL_SURGE, GUARDIANS_STRIKE, SHOVEL_SLAM, TARI_PENYEMBUH, SAPPING_TOUCH, SPIRIT_ARCHERS, POLAR_BARRAGE, DRAGON_LANCE, FALLING_STAR, GLOOM_VOLLEY, PYRE_FRENZY, RAMPAGE, STORM_PURSUIT, orbCells, SOUL_ORBIT, MOURNFUL_SHOT, PHANTOM_EXECUTION, POWER_OF_CHAOS, RENDING_BITE, SKILLS, STARFALL_AEGIS, type SkillApi, type SkillFighter } from './skills';
+import { KERIS_SLASH, PARTY_CRASHER, ahead3x3, beyond, coneAhead, coneBehind, facingStrip, lineThrough, wideLine, SPECTRAL_CATACLYSM, BEAM_DIRS, beamCells, STALKERS_MARK, FATE_THREAD, SOUTHERN_TIDE, SUMPAH_PALAPA, CRATER_FALL, BLADE_DESCENT, WANDERERS_VOLLEY, STORM_FISTS, PHANTOM_STEP, PRAJURITS_OATH, WYRM_FRENZY, ALTAR_SPARK, ASH_STORM, ASHEN_WALL, CRYPT_SEAL, DRAGONS_DOMINION, UNDYING_FURY, SKY_REAP, DRAKE_REND, KINDLE_TWICE, DREAD_DESCENT, PYRE_BLAST, PUPPET_SNARE, THUNDER_WHIRL, COMET_LUNGE, COMMANDERS_MARK, ZODIAC_SLAM, STARWARD, ETHER_BEAM, GRAVE_WHISPER, GRAVE_BOLT, UMBRA_ARROW, MAJAPAHIT_WAVE, DRAGONBREAKER, MECHA_WHIRL, IRON_KNUCKLE, HELLCAT_POUNCE, BRUNO_BLAST, TWIN_SLASH, BOMBARDMENT, SKY_GALE, WATER_LOCK, REQUIP, ICE_MAKE, SPIRIT_MARK, FIRE_DRAGON, DRAGON_FIREBALL, KIMMIE_BLAST, DRAGON_LEAP, DAWN_FLURRY, TARI_PENYEMBUH_8, LIGHTNING_MARK, TWIN_BOOMERANG, PENALTY_ZONE, JAWBREAK, bestLine, GALE_SHOT, SHADE_BOLTS, STORM_FLURRY, TALES_END, within, MYTH_MADE_FLESH, INKED_STRIKE, UNFOLDING_TALE, MIST_BOOMERANG, MIST_WARD, MISTY_JAB, pathTo, TIDAL_SURGE, GUARDIANS_STRIKE, SHOVEL_SLAM, TARI_PENYEMBUH, SAPPING_TOUCH, SPIRIT_ARCHERS, POLAR_BARRAGE, DRAGON_LANCE, FALLING_STAR, GLOOM_VOLLEY, PYRE_FRENZY, RAMPAGE, STORM_PURSUIT, orbCells, SOUL_ORBIT, MOURNFUL_SHOT, PHANTOM_EXECUTION, POWER_OF_CHAOS, RENDING_BITE, RENDING_BITE_8, MIRROR_VEIL, KUPA_CHARGE, BARBIEL_STOMP, LEO_ROAR, FROST_VOLLEY, LEOMORD_SWING, POPOL_SPEARS, SKILLS, STARFALL_AEGIS, type SkillApi, type SkillFighter } from './skills';
 import { DAUNTLESS, TRAITS, unitStats } from './traits';
 import type { GameState, Player, Star } from './types';
 import { UNIT_BY_ID, UNITS } from './units';
@@ -23,6 +26,7 @@ function fakeBattle(enemyCells: Point[]) {
     shieldEnds: [] as ((() => void) | null)[],
     shieldTargets: [] as number[],
     repeats: [] as { seconds: number; times: number; fn: () => void }[],
+    freezes: [] as { target: number; seconds: number; raw: number; effect: string }[],
     debuffs: [] as { target: number; amount: { armor?: number; mr?: number }; seconds: number; effect: string }[],
     busy: [] as boolean[],
     buffs: [] as { target: number; mods: { stat: string; add: number }[]; seconds: number; effect: string }[],
@@ -34,11 +38,13 @@ function fakeBattle(enemyCells: Point[]) {
     stances: [] as { rooted?: boolean; noBasic?: boolean }[],
     immune: [] as number[],
     stuns: [] as { target: number; seconds: number }[],
+    untargetable: [] as { target: number; seconds: number }[],
     taunts: [] as { target: number; by: number; seconds: number }[],
     links: [] as { by: number; targets: number[]; share: number }[],
     dropped: [] as number[],
     rolls: [] as number[],
     mana: [] as { target: number; amount: number }[],
+    drains: [] as { target: number; amount: number }[],
     counters: [] as { by: number; target: number }[],
     burns: [] as { cells: string[]; perSecond: number; seconds: number }[],
     // Shreds and hits in the order they happened, e.g. 'shred:1', 'hit:1'.
@@ -46,6 +52,8 @@ function fakeBattle(enemyCells: Point[]) {
   };
   // Enemies whose next hit kills them (to test kill-chains).
   const fragile = new Set<number>();
+  const marks = new Set<string>(); // `${id}:${kind}`: marks on enemies
+  const fielded: Record<string, number> = {}; // trait -> its heroes on the caster's board
   const record = (target: SkillFighter, raw: number, effect: string, basic: boolean, type: string) => {
     log.hits.push({ target: target.id, raw, effect, basic });
     log.hitTypes.push(type);
@@ -86,6 +94,9 @@ function fakeBattle(enemyCells: Point[]) {
     },
     random: (n) => (log.rolls.push(n), 0),
     giveMana: (f, amount) => log.mana.push({ target: f.id, amount }),
+    drainMana: (f, amount) => log.drains.push({ target: f.id, amount }),
+    hasMark: (f, kind) => marks.has(`${f.id}:${kind}`),
+    heroesOnBoard: (_, traitId) => fielded[traitId] ?? 0,
     counterAttack: (f, target) => log.counters.push({ by: f.id, target: target.id }),
     attack: (f, target, mult, mana = true) => log.attacks.push({ by: f.id, target: target.id, mult, ...(!mana && { mana }) }),
     stance: (_f, st) => log.stances.push(st),
@@ -107,6 +118,8 @@ function fakeBattle(enemyCells: Point[]) {
     unbuff: (_f, effect) => log.unbuffs.push(effect),
     showMarks: () => {},
     stun: (target, seconds) => log.stuns.push({ target: target.id, seconds }),
+    brittleFreeze: (target, seconds, _by, raw, effect) => log.freezes.push({ target: target.id, seconds, raw, effect }),
+    untargetable: (target, seconds) => log.untargetable.push({ target: target.id, seconds }),
     taunt: (target, by, seconds) => log.taunts.push({ target: target.id, by: by.id, seconds }),
     dropAggro: (f) => log.dropped.push(f.id),
     link: (by, targets, share) => log.links.push({ by: by.id, targets: targets.map((x) => x.id), share }),
@@ -121,7 +134,7 @@ function fakeBattle(enemyCells: Point[]) {
   const damaged = (skill: string, by = enemies[0]) => SKILLS[skill].onDamaged!(api, caster, by);
   const afterAttack = (skill: string, target = enemies[0]) => SKILLS[skill].afterAttack!(api, caster, target);
   // `allies`: push extra units of the caster's side (alliesOf reads them).
-  return { api, caster, enemies, log, fragile, cast, onHit, atStart, attacked, damaged, afterAttack, allies: all };
+  return { api, caster, enemies, log, fragile, marks, fielded, cast, onHit, atStart, attacked, damaged, afterAttack, allies: all };
 }
 
 describe('Phantom Execution', () => {
@@ -478,7 +491,8 @@ describe('Mournful Shot', () => {
   });
 
   test('every Hunter attacks about 0.75 times a second', () => {
-    for (const u of UNITS.filter((d) => d.traits.includes('hunter'))) expect([u.id, u.attackTicks]).toEqual([u.id, 13]);
+    // Season 8's Gray, Si Yun Yin and Leo were given 0.8 on purpose.
+    for (const u of UNITS.filter((d) => d.traits.includes('hunter') && !['gray', 'siyunyin8', 'leo'].includes(d.id))) expect([u.id, u.attackTicks]).toEqual([u.id, 13]);
   });
 
   test('one enhanced attack for the whole share of attack, by star, nothing else', () => {
@@ -503,7 +517,8 @@ describe('Falling Star', () => {
   });
 
   test('every Stargazer attacks about 0.75 times a second', () => {
-    for (const u of UNITS.filter((d) => d.traits.includes('stargazer'))) expect([u.id, u.attackTicks]).toEqual([u.id, 13]);
+    // Season 8's Juvia was given 0.8 on purpose.
+    for (const u of UNITS.filter((d) => d.traits.includes('stargazer') && d.id !== 'juvia')) expect([u.id, u.attackTicks]).toEqual([u.id, 13]);
   });
 
   test('dashes beside the farthest enemy and strikes it with magic', () => {
@@ -1112,7 +1127,8 @@ describe('Spirit Archers', () => {
   });
 
   test('every Deadeye attacks about 0.8 times a second', () => {
-    for (const u of UNITS.filter((d) => d.traits.includes('deadeye'))) expect([u.id, u.attackTicks]).toEqual([u.id, 12]);
+    // Season 8's Kimmie was given 2.5 on purpose.
+    for (const u of UNITS.filter((d) => d.traits.includes('deadeye') && d.id !== 'kimmie')) expect([u.id, u.attackTicks]).toEqual([u.id, 12]);
   });
 
   test('passive: attack speed for the whole fight', () => {
@@ -1387,7 +1403,8 @@ describe('Tidal Surge', () => {
   });
 
   test('every Mage attacks about 0.75 times a second', () => {
-    for (const u of UNITS.filter((d) => d.traits.includes('mage'))) expect([u.id, u.attackTicks]).toEqual([u.id, 13]);
+    // Season 8's Valentina was given 0.8 on purpose.
+    for (const u of UNITS.filter((d) => d.traits.includes('mage') && d.id !== 'valentina')) expect([u.id, u.attackTicks]).toEqual([u.id, 13]);
   });
 
   test('the wave goes through her target, wherever it stands, and hits everyone in the line', () => {
@@ -1811,6 +1828,28 @@ describe('Gale Shot and Altar Spark', () => {
     }
   });
 
+  test('Umbra Arrow: one magic projectile at the target', () => {
+    for (const star of [1, 2, 3] as const) {
+      const b = fakeBattle([{ x: 3, y: 2 }]);
+      b.caster.star = star;
+      b.caster.stats = unitStats(UNIT_BY_ID.selena, star);
+      b.cast('umbraarrow');
+      expect(b.log.hits).toEqual([{ target: 1, raw: b.caster.stats.ap * UMBRA_ARROW.ap[star - 1], effect: 'umbraarrow', basic: false }]);
+    }
+  });
+
+  test('Grave Bolt: one magic bolt at the target, then a shield of its max hp', () => {
+    for (const star of [1, 2, 3] as const) {
+      const b = fakeBattle([{ x: 3, y: 2 }]);
+      b.caster.star = star;
+      b.caster.stats = unitStats(UNIT_BY_ID.johnson, star);
+      b.caster.maxHp = b.caster.stats.hp;
+      b.cast('gravebolt');
+      expect(b.log.hits).toEqual([{ target: 1, raw: b.caster.stats.ap * GRAVE_BOLT.ap[star - 1], effect: 'gravebolt', basic: false }]);
+      expect(b.log.shields).toEqual([{ amount: Math.round(b.caster.maxHp * GRAVE_BOLT.shield[star - 1]), seconds: GRAVE_BOLT.seconds }]);
+    }
+  });
+
   test('Weak: every source deals more to the target while it lasts', () => {
     const state = createGame(18, [
       { id: 'a', name: 'A', isBot: false },
@@ -2033,9 +2072,10 @@ describe('Comet Lunge and Zodiac Slam', () => {
   });
 
   test('every Weapon Master attacks about 0.75 times a second, except Dauntless ones (0.65)', () => {
+    // Season 8's Erza was given 0.65 on purpose.
     const units = Object.values(UNIT_BY_ID).filter((u) => u.traits.includes('weaponmaster'));
     expect(units.length).toBeGreaterThan(0);
-    for (const u of units) expect([u.id, TICKS_PER_SECOND / u.attackTicks]).toEqual([u.id, expect.closeTo(u.traits.includes('dauntless') ? 0.65 : 0.75, 1)]);
+    for (const u of units) expect([u.id, TICKS_PER_SECOND / u.attackTicks]).toEqual([u.id, expect.closeTo(u.traits.includes('dauntless') || u.id === 'erza' ? 0.65 : u.id === 'leomord' ? 0.8 : 0.75, 1)]);
   });
 
   test('Comet Lunge: an empowered hit of 400% / 400% / 500% attack, then a max-hp shield', () => {
@@ -2062,7 +2102,8 @@ describe('Comet Lunge and Zodiac Slam', () => {
   });
 
   test('every Dauntless unit attacks about 0.65 times a second', () => {
-    const units = Object.values(UNIT_BY_ID).filter((u) => u.traits.includes('dauntless'));
+    // Season 8's Balman (0.75) and Lapu-Lapu (0.8) were given theirs on purpose.
+    const units = Object.values(UNIT_BY_ID).filter((u) => u.traits.includes('dauntless') && !['balman8', 'lapulapu'].includes(u.id));
     expect(units.length).toBeGreaterThan(0);
     for (const u of units) expect(TICKS_PER_SECOND / u.attackTicks).toBeCloseTo(0.65, 1);
   });
@@ -2510,7 +2551,8 @@ describe('Defender skills', () => {
   });
 
   test('every Defender attacks about 0.65 times a second', () => {
-    const defenders = Object.values(UNIT_BY_ID).filter((u) => u.traits.includes('defender'));
+    // Season 8's Grok (0.8), Tereza (0.6) and Barbiel (0.8) were given theirs on purpose.
+    const defenders = Object.values(UNIT_BY_ID).filter((u) => u.traits.includes('defender') && !['grok', 'tereza', 'barbiel'].includes(u.id));
     expect(defenders.length).toBeGreaterThan(0);
     for (const u of defenders) expect(TICKS_PER_SECOND / u.attackTicks).toBeCloseTo(0.65, 1);
   });
@@ -3478,3 +3520,917 @@ describe('Johnnie leap and Hunter', () => {
   });
 });
 
+
+describe('Wave of Majapahit', () => {
+  test('rolls a row at a time away from him, hitting and stunning each enemy it passes once; half the board, all of it at 3★', () => {
+    for (const star of [1, 3] as const) {
+      const b = fakeBattle([{ x: 1, y: 4 }, { x: 5, y: 2 }, { x: 6, y: 1 }]); // he stands at (3, 5), home side
+      b.caster.star = star;
+      b.caster.stats = unitStats(UNIT_BY_ID.gadjahmada8, star);
+      b.cast('majapahitwave');
+      expect(b.log.repeats).toEqual([{ seconds: MAJAPAHIT_WAVE.step, times: MAJAPAHIT_WAVE.rows[star - 1], fn: expect.any(Function) }]);
+      for (let k = 0; k < b.log.repeats[0].times; k++) b.log.repeats[0].fn();
+      const reached = star === 3 ? [1, 2, 3] : [1, 2]; // rows 4, 3, 2 at 1★; down to row 0 at 3★
+      expect(b.log.hits.map((h) => h.target)).toEqual(reached);
+      for (const h of b.log.hits) expect(h.raw).toBeCloseTo(b.caster.stats.ap * MAJAPAHIT_WAVE.ap[star - 1]);
+      expect(b.log.stuns).toEqual(reached.map((target) => ({ target, seconds: MAJAPAHIT_WAVE.stun })));
+    }
+  });
+});
+
+test('Dragonbreaker: punches the 3x1 row in front of her, then attack speed and hybrid lifesteal for 2s', () => {
+  for (const star of [1, 2, 3] as const) {
+    // She stands at (3, 5) on the home side: the row in front is y = 4.
+    const b = fakeBattle([{ x: 2, y: 4 }, { x: 4, y: 4 }, { x: 3, y: 3 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.marsha, star);
+    b.cast('dragonbreaker');
+    const raw = b.caster.stats.atk * DRAGONBREAKER.atk[star - 1];
+    expect(b.log.hits).toEqual([1, 2].map((target) => ({ target, raw, effect: 'dragonbreaker', basic: false })));
+    expect(b.log.buffs).toEqual([
+      {
+        target: 0,
+        mods: [
+          { stat: 'attackSpeed', add: DRAGONBREAKER.speed },
+          { stat: 'lifesteal', add: DRAGONBREAKER.lifesteal },
+          { stat: 'spellLifesteal', add: DRAGONBREAKER.lifesteal },
+        ],
+        seconds: DRAGONBREAKER.seconds,
+        effect: 'dragonbreaker',
+      },
+    ]);
+  }
+  expect(UNIT_BY_ID.marsha).toMatchObject({ tier: 2, traits: ['dragonslayer', 'fighter'], seasons: [8], range: 1, mana: 50, attackTicks: 12 });
+});
+
+test('Mecha Whirl (season 8 Balman): smashes the cone toward its target, a shield per enemy hit', () => {
+  for (const star of [1, 3] as Star[]) {
+    // Caster at (3,5), target (3,4): (3,4) and (1,3) are in the cone; (3,2) is too far; (4,5) is beside.
+    const b = fakeBattle([{ x: 3, y: 4 }, { x: 1, y: 3 }, { x: 3, y: 2 }, { x: 4, y: 5 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.balman8, star);
+    b.cast('mechawhirl');
+    const i = star - 1;
+    expect(b.log.hits.map((h) => h.target).sort()).toEqual([1, 2]);
+    expect(b.log.hits.every((h) => h.raw === b.caster.stats.atk * MECHA_WHIRL.smash[i] && !h.basic)).toBe(true);
+    expect(b.log.shields).toEqual([{ amount: b.caster.maxHp * MECHA_WHIRL.shield[i] * 2, seconds: MECHA_WHIRL.shieldSeconds }]);
+  }
+  expect(UNIT_BY_ID.balman8).toMatchObject({ name: 'Balman', tier: 5, traits: ['dauntless', 'titan'], seasons: [8], range: 1, mana: 50, attackTicks: 13 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.balman8, s as Star).hp)).toEqual([4335, 7805, 53760]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.balman8, s as Star).atk)).toEqual([230, 345, 740]);
+  expect(UNIT_BY_ID.balman.tier).toBe(2); // season 7's Balman untouched
+});
+
+test('Iron Knuckle (Grok): hits its target, then shields; passive armor and magic resist for the allies left and right', () => {
+  for (const star of [1, 3] as Star[]) {
+    const b = fakeBattle([{ x: 3, y: 4 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.grok, star);
+    b.cast('ironknuckle');
+    const i = star - 1;
+    expect(b.log.hits).toEqual([{ target: 1, raw: b.caster.stats.atk * IRON_KNUCKLE.atk[i], effect: 'ironknuckle', basic: false }]);
+    expect(b.log.shields).toEqual([{ amount: b.caster.maxHp * IRON_KNUCKLE.shield[i], seconds: IRON_KNUCKLE.seconds }]);
+  }
+  expect(UNIT_BY_ID.grok).toMatchObject({ tier: 1, traits: ['titan', 'defender'], seasons: [8], range: 1, mana: 40, attackTicks: 12 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.grok, s as Star).hp)).toEqual([2030, 3655, 6090]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.grok, s as Star).atk)).toEqual([105, 160, 210]);
+});
+
+test('Hellcat Pounce: blinks to the lowest-HP enemy, claws it 5 times, then attack speed for 4s', () => {
+  for (const star of [1, 3] as Star[]) {
+    // Its target is (3,4); the weakest enemy stands far away at (0,0).
+    const b = fakeBattle([{ x: 3, y: 4 }, { x: 0, y: 0 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.hellcat, star);
+    b.enemies[1].hp = 1000; // the weakest (every fake enemy has huge HP, so it survives all 5)
+    b.cast('hellcatpounce');
+    const raw = b.caster.stats.atk * HELLCAT_POUNCE.atk[star - 1];
+    expect(b.log.hits).toEqual(Array(5).fill({ target: 2, raw, effect: 'hellcatpounce', basic: false }));
+    expect(b.log.dashes.map((d) => Math.max(Math.abs(d.x), Math.abs(d.y)))).toEqual([1]); // landed beside it
+    expect(b.log.buffs).toEqual([{ target: 0, mods: [{ stat: 'attackSpeed', add: HELLCAT_POUNCE.speed }], seconds: HELLCAT_POUNCE.seconds, effect: 'hellcatpounce' }]);
+  }
+  expect(UNIT_BY_ID.hellcat).toMatchObject({ tier: 2, traits: ['titan', 'scavenger'], seasons: [8], range: 1, mana: 40, attackTicks: 13 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.hellcat, s as Star).hp)).toEqual([2025, 3645, 6550]);
+});
+
+test('Overcharged Shot (Bruno): its next attack deals 530/530/1000% of a normal one', () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    const b = fakeBattle([{ x: 3, y: 1 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.bruno, star);
+    b.cast('brunoblast');
+    expect(b.log.hits).toEqual([{ target: 1, raw: b.caster.stats.atk * BRUNO_BLAST.total[star - 1], effect: 'brunoblast', basic: true }]);
+  }
+  expect(BRUNO_BLAST.total).toEqual([5.3, 5.3, 10]);
+  expect(UNIT_BY_ID.bruno).toMatchObject({ tier: 3, traits: ['titan', 'deadeye'], seasons: [8], range: 4, mana: 20, attackTicks: 12, armor: 24, mr: 24 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.bruno, s as Star).hp)).toEqual([2170, 3905, 7380]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.bruno, s as Star).atk)).toEqual([130, 195, 260]);
+});
+
+test('Twin Slash (Agus): slashes the 3x1 row in front twice, 0.3s apart', () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    // It stands at (3, 5): the row in front is y = 4; (3, 3) is too far.
+    const b = fakeBattle([{ x: 2, y: 4 }, { x: 4, y: 4 }, { x: 3, y: 3 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.agus, star);
+    b.cast('twinslash');
+    const raw = b.caster.stats.atk * TWIN_SLASH.atk[star - 1];
+    expect(b.log.hits).toEqual([1, 2].map((target) => ({ target, raw, effect: 'twinslash', basic: false })));
+    expect(b.log.repeats.map((r) => [r.seconds, r.times])).toEqual([[0.3, 1]]);
+    b.log.repeats[0].fn();
+    expect(b.log.hits.length).toBe(4);
+  }
+  expect(UNIT_BY_ID.agus).toMatchObject({ tier: 4, traits: ['titan', 'weaponmaster'], seasons: [8], range: 1, mana: 50, attackTicks: 13 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.agus, s as Star).hp)).toEqual([3545, 6380, 15770]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.agus, s as Star).atk)).toEqual([180, 270, 360]);
+});
+
+test('Bombardment (Pharah): 4 shells 1s apart, each on the 3x3 with the most enemies right then', () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    // Three enemies packed around (1, 1), one alone at (5, 2).
+    const b = fakeBattle([{ x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 2 }, { x: 5, y: 2 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.pharah, star);
+    b.cast('bombardment');
+    const raw = b.caster.stats.ap * BOMBARDMENT.ap[star - 1];
+    expect(b.log.hits.map((h) => h.target).sort()).toEqual([1, 2, 3]);
+    expect(b.log.hits.every((h) => h.raw === raw)).toBe(true);
+    expect(b.log.hitTypes.every((t) => t === 'magic')).toBe(true);
+    expect(b.log.repeats.map((r) => [r.seconds, r.times])).toEqual([[1, 3]]);
+  }
+  expect(UNIT_BY_ID.pharah).toMatchObject({ tier: 4, traits: ['titan', 'mage'], seasons: [8], range: 4, mana: 50, attackTicks: 13, attackType: 'magic', armor: 24 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.pharah, s as Star).hp)).toEqual([3100, 5580, 13795]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.pharah, s as Star).ap)).toEqual([130, 200, 295]);
+});
+
+test('Sky Gale (Wendy): one target, attack-scaled physical damage and a stun', () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    const b = fakeBattle([{ x: 3, y: 1 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.wendy, star);
+    b.cast('skygale');
+    expect(b.log.hits).toEqual([{ target: 1, raw: b.caster.stats.atk * SKY_GALE.atk[star - 1], effect: 'skygale', basic: false }]);
+    expect(b.log.stuns).toEqual([{ target: 1, seconds: SKY_GALE.stun[star - 1] }]);
+  }
+  expect(UNIT_BY_ID.wendy).toMatchObject({ tier: 1, traits: ['fairytail', 'deadeye'], seasons: [8], range: 4, mana: 30, attackTicks: 12, armor: 24 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.wendy, s as Star).hp)).toEqual([1550, 2790, 4650]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.wendy, s as Star).atk)).toEqual([100, 150, 200]);
+});
+
+test("Sky Gale's wind: drains a wind-marked target's mana, by how many Fairy Tail heroes are on the board", () => {
+  expect(SKY_GALE.drain).toEqual([5, 15, 25, 35, 45, 50]);
+  for (const [heroes, per] of [[1, 5], [4, 35], [6, 50], [9, 50]] as const) {
+    const b = fakeBattle([{ x: 3, y: 1 }]);
+    b.caster.stats = unitStats(UNIT_BY_ID.wendy, 1);
+    b.fielded.fairytail = heroes;
+    b.marks.add('1:wind');
+    b.cast('skygale');
+    expect(b.log.drains).toEqual([{ target: 1, amount: per }]);
+  }
+  const none = fakeBattle([{ x: 3, y: 1 }]);
+  none.fielded.fairytail = 3;
+  none.marks.add('1:fire'); // another hero's kind: not wind
+  none.cast('skygale');
+  expect(none.log.drains).toEqual([]); // no wind mark
+  expect(UNIT_BY_ID.wendy.markKind).toBe('wind');
+});
+
+test("Water Lock (Juvia): one target, magic; water mark: slows attack speed by Fairy Tail heroes on the board, 2.5s + 1s each", () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    const b = fakeBattle([{ x: 3, y: 1 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.juvia, star);
+    b.cast('waterlock');
+    expect(b.log.hits).toEqual([{ target: 1, raw: b.caster.stats.ap * WATER_LOCK.ap[star - 1], effect: 'waterlock', basic: false }]);
+    expect(b.log.hitTypes).toEqual(['magic']);
+    expect(b.log.buffs).toEqual([]); // no water mark
+  }
+  for (const [heroes, slow, seconds] of [[1, 0.2, 3.5], [3, 0.3, 5.5], [6, 0.45, 8.5], [8, 0.45, 10.5]] as const) {
+    const b = fakeBattle([{ x: 3, y: 1 }]);
+    b.fielded.fairytail = heroes;
+    b.marks.add('1:water');
+    b.cast('waterlock');
+    expect(b.log.buffs).toEqual([{ target: 1, mods: [{ stat: 'attackSpeed', add: -slow }], seconds, effect: 'waterlockSlow' }]);
+  }
+  expect(UNIT_BY_ID.juvia).toMatchObject({ tier: 2, traits: ['fairytail', 'stargazer'], seasons: [8], range: 4, mana: 20, attackTicks: 12, attackType: 'magic', markKind: 'water' });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.juvia, s as Star).hp)).toEqual([1705, 3070, 5520]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.juvia, s as Star).ap)).toEqual([90, 130, 175]);
+});
+
+test('Requip (Erza): attack, attack speed and a shield for the rest of the fight; then her attacks splash behind the target', () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    // She stands at (3, 5) and hits (3, 4); (3, 3) is right behind it.
+    const b = fakeBattle([{ x: 3, y: 4 }, { x: 3, y: 3 }, { x: 4, y: 3 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.erza, star);
+    const atk = b.caster.stats.atk;
+    b.onHit('requip');
+    expect(b.log.hits).toEqual([]); // no splash before the first cast
+    b.cast('requip');
+    const i = star - 1;
+    expect(b.log.buffs).toEqual([{ target: 0, mods: [{ stat: 'atk', add: Math.round(atk * REQUIP.atk[i]) }, { stat: 'attackSpeed', add: REQUIP.speed[i] }], seconds: Infinity, effect: 'requip' }]);
+    expect(b.log.shields).toEqual([{ amount: REQUIP.shield[i], seconds: 40 }]);
+    b.onHit('requip');
+    expect(b.log.hits).toEqual([{ target: 2, raw: b.caster.stats.atk * REQUIP.splash[i], effect: 'requipSplash', basic: false }]);
+  }
+});
+
+test("Requip's blade mark: her attacks on a blade-marked enemy lower its armor and magic resist, once, by Fairy Tail heroes on the board", () => {
+  for (const [heroes, cut] of [[1, 10], [4, 40], [6, 60], [7, 60]] as const) {
+    const b = fakeBattle([{ x: 3, y: 4 }]);
+    b.caster.stats = unitStats(UNIT_BY_ID.erza, 1);
+    b.fielded.fairytail = heroes;
+    b.onHit('requip');
+    expect(b.log.debuffs).toEqual([]); // not marked yet
+    b.marks.add('1:blade');
+    b.onHit('requip');
+    b.onHit('requip');
+    expect(b.log.debuffs).toEqual([{ target: 1, amount: { armor: cut, mr: cut }, seconds: 40, effect: 'requipBlade' }]);
+  }
+  expect(UNIT_BY_ID.erza).toMatchObject({ tier: 3, traits: ['fairytail', 'weaponmaster'], seasons: [8], range: 1, mana: 30, attackTicks: 15, markKind: 'blade' });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.erza, s as Star).hp)).toEqual([2575, 4850, 8760]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.erza, s as Star).atk)).toEqual([145, 230, 285]);
+});
+
+test('Ice-Make: Blades (Gray): 5 blades, one per enemy, the rest go round again; ice mark freezes 0.2s per Fairy Tail hero', () => {
+  for (const star of [1, 3] as Star[]) {
+    const seven = fakeBattle([0, 1, 2, 3, 4, 5, 6].map((x) => ({ x, y: 1 })));
+    seven.caster.star = star;
+    seven.caster.stats = unitStats(UNIT_BY_ID.gray, star);
+    seven.cast('icemake');
+    const raw = seven.caster.stats.atk * ICE_MAKE.atk[star - 1];
+    expect(new Set(seven.log.hits.map((h) => h.target)).size).toBe(5); // 5 different enemies
+    expect(seven.log.hits.every((h) => h.raw === raw)).toBe(true);
+  }
+  const one = fakeBattle([{ x: 3, y: 1 }]);
+  one.cast('icemake');
+  expect(one.log.hits.map((h) => h.target)).toEqual([1, 1, 1, 1, 1]); // alone: all 5
+  const two = fakeBattle([{ x: 2, y: 1 }, { x: 4, y: 1 }]);
+  two.cast('icemake');
+  expect([1, 2].map((id) => two.log.hits.filter((h) => h.target === id).length).sort()).toEqual([2, 3]);
+  expect(one.log.stuns).toEqual([]); // no ice mark
+  const iced = fakeBattle([{ x: 3, y: 1 }]);
+  iced.fielded.fairytail = 4;
+  iced.marks.add('1:ice');
+  iced.cast('icemake');
+  expect(iced.log.stuns.length).toBe(5);
+  expect(iced.log.stuns.every((s) => s.target === 1 && Math.abs(s.seconds - 0.8) < 1e-9)).toBe(true);
+  expect(UNIT_BY_ID.gray).toMatchObject({ tier: 4, traits: ['fairytail', 'hunter'], seasons: [8], range: 4, mana: 80, attackTicks: 12, markKind: 'ice', armor: 24 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.gray, s as Star).hp)).toEqual([3100, 5580, 13795]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.gray, s as Star).atk)).toEqual([160, 250, 370]);
+});
+
+test("Lucy is Vex as Fairy Tail / Mage: the same stats and skill; her spirit mark weakens an enemy once, by Fairy Tail heroes", () => {
+  const { id, name, traits, seasons, skill, markKind, ...body } = UNIT_BY_ID.lucy;
+  const { id: _i, name: _n, traits: vexTraits, skill: vexSkill, ...vex } = UNIT_BY_ID.vex;
+  expect(body).toEqual(vex);
+  expect([traits, seasons, markKind]).toEqual([['fairytail', 'mage'], [8], 'spirit']);
+  expect(vexTraits).toEqual(['storyweaver', 'mage']);
+  // The same hits as Vex's skill.
+  const cells = [{ x: 2, y: 2 }, { x: 3, y: 2 }, { x: 3, y: 3 }];
+  const lucy = fakeBattle(cells);
+  lucy.caster.stats = unitStats(UNIT_BY_ID.lucy, 2);
+  lucy.caster.star = 2;
+  lucy.cast(skill!);
+  const vexB = fakeBattle(cells);
+  vexB.caster.stats = unitStats(UNIT_BY_ID.vex, 2);
+  vexB.caster.star = 2;
+  vexB.cast(vexSkill!);
+  expect(lucy.log.hits).toEqual(vexB.log.hits.map((h) => ({ ...h })));
+  expect(lucy.log.buffs).toEqual([]); // no spirit marks
+  // Spirit-marked: weakened once (for the fight), however often it's hit.
+  for (const [heroes, share] of [[1, 0.05], [5, 0.45], [8, 0.55]] as const) {
+    const b = fakeBattle(cells);
+    b.caster.stats = unitStats(UNIT_BY_ID.lucy, 1);
+    b.fielded.fairytail = heroes;
+    b.marks.add('2:spirit');
+    b.cast(skill!);
+    b.cast(skill!);
+    const e = b.enemies[1];
+    expect(b.log.buffs).toEqual([{ target: 2, mods: [{ stat: 'atk', add: -Math.round(e.stats.atk * share) }, { stat: 'ap', add: -Math.round(e.stats.ap * share) }], seconds: Infinity, effect: 'spiritMark' }]);
+  }
+  expect(SPIRIT_MARK.weaken).toEqual([0.05, 0.15, 0.25, 0.35, 0.45, 0.55]);
+});
+
+test('Fire Dragon Fist (Natsu): a 3x3 from its target back, attack plus missing HP; fire mark adds true damage', () => {
+  for (const star of [1, 3] as Star[]) {
+    // It stands at (3, 5), target (3, 4): the 3x3 is rows 4, 3, 2 (x 2-4). (2, 3) is in; (3, 5)'s side (4, 5) and (3, 1) aren't.
+    const b = fakeBattle([{ x: 3, y: 4 }, { x: 2, y: 3 }, { x: 3, y: 1 }, { x: 4, y: 5 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.natsu, star);
+    b.enemies[0].hp = b.enemies[0].maxHp - 1000; // 1000 missing
+    b.cast('firedragon');
+    const i = star - 1;
+    const atk = b.caster.stats.atk * FIRE_DRAGON.atk[i];
+    expect(b.log.hits).toEqual([
+      { target: 1, raw: atk + 1000 * FIRE_DRAGON.missing[i], effect: 'firedragon', basic: false },
+      { target: 2, raw: atk, effect: 'firedragon', basic: false },
+    ]);
+  }
+  for (const [heroes, fire] of [[1, 0.35], [3, 1.05], [6, 2.1], [7, 2.1]] as const) {
+    const b = fakeBattle([{ x: 3, y: 4 }, { x: 2, y: 3 }]);
+    b.caster.stats = unitStats(UNIT_BY_ID.natsu, 1);
+    b.fielded.fairytail = heroes;
+    b.marks.add('2:fire');
+    b.cast('firedragon');
+    expect(b.log.hits.filter((h) => h.effect === 'firedragonFire')).toEqual([{ target: 2, raw: b.caster.stats.atk * fire, effect: 'firedragonFire', basic: false }]);
+    expect(b.log.hitTypes[b.log.hits.findIndex((h) => h.effect === 'firedragonFire')]).toBe('pure');
+  }
+});
+
+test("Natsu's passives: hybrid lifesteal all fight; every 4th attack (every one at 3 stars) blasts the 3x1 row in front", () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    const b = fakeBattle([{ x: 2, y: 4 }, { x: 4, y: 4 }, { x: 3, y: 2 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.natsu, star);
+    const i = star - 1;
+    b.atStart('firedragon');
+    expect(b.log.buffs).toEqual([{ target: 0, mods: [{ stat: 'lifesteal', add: FIRE_DRAGON.lifesteal[i] }, { stat: 'spellLifesteal', add: FIRE_DRAGON.lifesteal[i] }], seconds: Infinity, effect: 'firedragonLeech' }]);
+    const blasts: number[] = [];
+    for (let n = 1; n <= 8; n++) {
+      const before = b.log.hits.length;
+      b.afterAttack('firedragon');
+      if (b.log.hits.length > before) blasts.push(n);
+    }
+    expect(blasts).toEqual(star === 3 ? [1, 2, 3, 4, 5, 6, 7, 8] : [4, 8]);
+    const raw = b.caster.stats.atk * FIRE_DRAGON.blast[i];
+    expect(b.log.hits.slice(0, 2)).toEqual([1, 2].map((target) => ({ target, raw, effect: 'firedragonBlast', basic: false })));
+  }
+  expect(UNIT_BY_ID.natsu).toMatchObject({ tier: 5, traits: ['fairytail', 'fighter'], seasons: [8], range: 1, mana: 40, attackTicks: 12, markKind: 'fire' });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.natsu, s as Star).hp)).toEqual([4075, 7335, 50535]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.natsu, s as Star).atk)).toEqual([240, 345, 775]);
+});
+
+test("Fire Dragon Fist's zone: the target in the middle of the near row, two rows behind it, from any side", () => {
+  const key = (ps: { x: number; y: number }[]) => ps.map((p) => `${p.x},${p.y}`).sort();
+  // Facing up (toward smaller y).
+  expect(key(punchZone({ x: 3, y: 5 }, { x: 3, y: 4 }))).toEqual(key([2, 3, 4].flatMap((x) => [4, 3, 2].map((y) => ({ x, y })))));
+  // Facing right: the target's column and two beyond, the target's row and either side.
+  expect(key(punchZone({ x: 2, y: 3 }, { x: 3, y: 3 }))).toEqual(key([3, 4, 5].flatMap((x) => [2, 3, 4].map((y) => ({ x, y })))));
+  // Cut at the board's edge.
+  expect(punchZone({ x: 3, y: 2 }, { x: 3, y: 1 }).length).toBe(6);
+});
+
+test('Dragon Fireball (Valar): on the 3x3 with the most enemies: impact, 3 burns 0.25s apart, then an explosion', () => {
+  for (const star of [1, 3] as Star[]) {
+    // Three enemies packed around (1, 1), one alone at (5, 2).
+    const b = fakeBattle([{ x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 2 }, { x: 5, y: 2 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.valar, star);
+    b.cast('dragonfireball');
+    const i = star - 1;
+    const ap = b.caster.stats.ap;
+    const wave = (share: number) => [1, 2, 3].map((target) => ({ target, raw: ap * share, effect: 'dragonfireball', basic: false }));
+    expect(b.log.hits).toEqual(wave(DRAGON_FIREBALL.impact[i]));
+    expect(b.log.repeats.map((r) => [r.seconds, r.times])).toEqual([[0.25, 4]]);
+    for (let n = 0; n < 4; n++) b.log.repeats[0].fn();
+    expect(b.log.hits).toEqual([
+      ...wave(DRAGON_FIREBALL.impact[i]),
+      ...wave(DRAGON_FIREBALL.burn[i]),
+      ...wave(DRAGON_FIREBALL.burn[i]),
+      ...wave(DRAGON_FIREBALL.burn[i]),
+      ...wave(DRAGON_FIREBALL.explode[i]),
+    ]);
+    expect(b.log.hitTypes.every((t) => t === 'magic')).toBe(true);
+  }
+  expect(UNIT_BY_ID.valar).toMatchObject({ tier: 3, traits: ['dragonslayer', 'stargazer'], seasons: [8], range: 4, mana: 40, attackTicks: 13, attackType: 'magic', armor: 24 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.valar, s as Star).hp)).toEqual([2170, 3905, 7380]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.valar, s as Star).ap)).toEqual([105, 140, 185]);
+});
+
+test('Overload Burst (Kimmie): the 3x3 around its target, then again 1s later for half; attacks deal 25%', () => {
+  for (const star of [1, 3] as Star[]) {
+    // Target (3, 2); (4, 3) is in its 3x3; (3, 0) isn't.
+    const b = fakeBattle([{ x: 3, y: 2 }, { x: 4, y: 3 }, { x: 3, y: 0 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.kimmie, star);
+    b.cast('kimmieblast');
+    const raw = b.caster.stats.ap * KIMMIE_BLAST.ap[star - 1];
+    expect(b.log.hits).toEqual([1, 2].map((target) => ({ target, raw, effect: 'kimmieblast', basic: false })));
+    expect(b.log.repeats.map((r) => [r.seconds, r.times])).toEqual([[1, 1]]);
+    b.log.repeats[0].fn();
+    expect(b.log.hits.slice(2)).toEqual([1, 2].map((target) => ({ target, raw: raw / 2, effect: 'kimmieblast', basic: false })));
+  }
+  expect(SKILLS.kimmieblast.volley!(fakeBattle([]).caster)).toEqual({ shots: 1, power: 0.25 });
+  expect(UNIT_BY_ID.kimmie).toMatchObject({ tier: 4, traits: ['dragonslayer', 'deadeye'], seasons: [8], range: 4, mana: 195, attackTicks: 4, attackType: 'magic', lockedSpeed: true });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.kimmie, s as Star).hp)).toEqual([3100, 5580, 13795]);
+});
+
+test("Kimmie's locked attack speed: changes move magic attack (by its base) instead, and come off cleanly", () => {
+  const base = unitStats(UNIT_BY_ID.kimmie, 2);
+  expect([base.attackSpeed, base.ap, base.speedLock]).toEqual([1, 250, 250]);
+  const fast = applyMods(base, [{ stat: 'attackSpeed', add: 0.3 }]);
+  expect([fast.attackSpeed, fast.ap]).toEqual([1, 325]); // +30% speed = +30% of 250
+  expect(applyMods(fast, [{ stat: 'attackSpeed', add: -0.3 }]).ap).toBe(250); // the buff wears off
+  expect(applyMods(base, [{ stat: 'attackSpeed', pct: 0.5 }]).ap).toBe(375);
+  expect(applyMods(base, [{ stat: 'attackSpeed', add: -0.2 }]).ap).toBe(200); // a slow lowers it the same way
+  // Nobody else: attack speed works as always.
+  const other = unitStats(UNIT_BY_ID.valar, 1);
+  expect(applyMods(other, [{ stat: 'attackSpeed', add: 0.3 }])).toMatchObject({ attackSpeed: 1.3, ap: other.ap });
+});
+
+test('Dragon Leap (Lung): leaps to the crowd, hits the enemies next to it, then untargetable for 1/1.25/1.5s', () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    // Three enemies packed at the far side, one alone.
+    const b = fakeBattle([{ x: 5, y: 1 }, { x: 6, y: 1 }, { x: 5, y: 0 }, { x: 0, y: 3 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.lung, star);
+    b.cast('dragonleap');
+    const raw = b.caster.stats.atk * DRAGON_LEAP.atk[star - 1];
+    expect(b.log.dashes.length).toBe(1);
+    expect([...b.log.hits].sort((p, q) => p.target - q.target)).toEqual([1, 2, 3].map((target) => ({ target, raw, effect: 'dragonleap', basic: false })));
+    expect(b.log.untargetable).toEqual([{ target: 0, seconds: DRAGON_LEAP.untargetable[star - 1] }]);
+  }
+  expect(UNIT_BY_ID.lung).toMatchObject({ tier: 4, traits: ['dragonslayer', 'hunter'], seasons: [8], range: 1, mana: 90, attackTicks: 13, armor: 36 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.lung, s as Star).hp)).toEqual([3545, 6380, 15770]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.lung, s as Star).atk)).toEqual([180, 270, 405]);
+});
+
+test('Dawn Flurry (Zhu Yong): 3 full attacks 0.2s apart, the last harder; a fallen target passes to the nearest', () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    const b = fakeBattle([{ x: 3, y: 4 }, { x: 5, y: 2 }]);
+    b.caster.star = star;
+    b.cast('dawnflurry');
+    expect(b.log.repeats.map((r) => [r.seconds, r.times])).toEqual([[0.2, 2]]);
+    b.log.repeats[0].fn();
+    b.enemies[0].hp = 0; // dies before the last
+    b.log.repeats[0].fn();
+    const i = star - 1;
+    expect(b.log.attacks).toEqual([
+      { by: 0, target: 1, mult: DAWN_FLURRY.first[i], mana: false },
+      { by: 0, target: 1, mult: DAWN_FLURRY.first[i], mana: false },
+      { by: 0, target: 2, mult: DAWN_FLURRY.last[i], mana: false },
+    ]);
+  }
+  expect(UNIT_BY_ID.zhuyong).toMatchObject({ tier: 4, traits: ['dawnbreaker', 'fighter'], seasons: [8], range: 1, mana: 60, attackTicks: 13, armor: 36 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.zhuyong, s as Star).hp)).toEqual([3760, 6765, 16715]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.zhuyong, s as Star).atk)).toEqual([180, 275, 395]);
+});
+
+test("Season 8's Angela: 1g Dawnbreaker / Scavenger, the same Love Beam with her own numbers; season 7's untouched", () => {
+  expect(UNIT_BY_ID.angela8).toMatchObject({ name: 'Angela', tier: 1, traits: ['dawnbreaker', 'scavenger'], seasons: [8], range: 4, mana: 20, attackTicks: 12, attackType: 'magic', skill: 'taripenyembuh8' });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.angela8, s as Star).hp)).toEqual([1550, 2790, 4650]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.angela8, s as Star).ap)).toEqual([80, 120, 160]);
+  expect(UNIT_BY_ID.angela).toMatchObject({ tier: 2, traits: ['gustiwana', 'scavenger'], skill: 'taripenyembuh' });
+  expect(TARI_PENYEMBUH_8).toEqual({ heal: [1, 1, 1.5], ap: [3, 3, 4.5] });
+  expect(SKILLS.taripenyembuh8.name).toBe(SKILLS.taripenyembuh.name);
+});
+
+test("Season 8's Katarina is season 7's in every way but her synergies: Dawnbreaker / Hunter", () => {
+  const { id, traits, seasons, ...body } = UNIT_BY_ID.katarina8;
+  const { id: _i, traits: old, ...s7 } = UNIT_BY_ID.katarina;
+  expect(body).toEqual(s7);
+  expect([traits, seasons, old]).toEqual([['dawnbreaker', 'hunter'], [8], ['astral', 'stargazer', 'hunter']]);
+});
+
+test('Lightning Mark (Eudora, season 8): the 3x3 around its target, marks the target; marked enemies take the bonus next time', () => {
+  for (const star of [1, 2, 3] as Star[]) {
+    // Target (3, 2); (4, 3) in its 3x3; (3, 0) not.
+    const b = fakeBattle([{ x: 3, y: 2 }, { x: 4, y: 3 }, { x: 3, y: 0 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.eudora8, star);
+    const i = star - 1;
+    const ap = b.caster.stats.ap;
+    b.cast('lightningmark');
+    expect(b.log.hits).toEqual([1, 2].map((target) => ({ target, raw: ap * LIGHTNING_MARK.ap[i], effect: 'lightningmark', basic: false })));
+    b.cast('lightningmark'); // the target is marked now; the other isn't
+    expect(b.log.hits.slice(2)).toEqual([
+      { target: 1, raw: ap * (LIGHTNING_MARK.ap[i] + LIGHTNING_MARK.bonus[i]), effect: 'lightningmark', basic: false },
+      { target: 2, raw: ap * LIGHTNING_MARK.ap[i], effect: 'lightningmark', basic: false },
+    ]);
+  }
+  expect(UNIT_BY_ID.eudora8).toMatchObject({ name: 'Eudora', tier: 4, traits: ['dawnbreaker', 'stargazer'], seasons: [8], range: 4, mana: 30, attackTicks: 13, attackType: 'magic' });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.eudora8, s as Star).hp)).toEqual([3100, 5580, 13795]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.eudora8, s as Star).ap)).toEqual([130, 200, 295]);
+  expect(UNIT_BY_ID.eudora).toMatchObject({ tier: 1, skill: 'galeshot' }); // season 7's untouched
+});
+
+test('Twin Boomerang (Lapu-Lapu): one through the target, one through the nearest other; each hits out and back', () => {
+  for (const star of [1, 3] as Star[]) {
+    // It stands at (3, 5). Target straight ahead at (3, 3); the nearest other at (5, 4).
+    const b = fakeBattle([{ x: 3, y: 3 }, { x: 5, y: 4 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.lapulapu, star);
+    b.cast('twinboomerang');
+    const raw = b.caster.stats.atk * TWIN_BOOMERANG.atk[star - 1];
+    expect(b.log.hits).toEqual([1, 2].map((target) => ({ target, raw, effect: 'twinboomerang', basic: false })));
+    expect(b.log.repeats.map((r) => [r.seconds, r.times])).toEqual([[0.4, 1], [0.4, 1]]);
+    for (const r of b.log.repeats) r.fn();
+    expect(b.log.hits.slice(2)).toEqual([1, 2].map((target) => ({ target, raw, effect: 'twinboomerang', basic: false })));
+  }
+  // Alone: both boomerangs at it, so 4 hits.
+  const one = fakeBattle([{ x: 3, y: 3 }]);
+  one.cast('twinboomerang');
+  for (const r of one.log.repeats) r.fn();
+  expect(one.log.hits.map((h) => h.target)).toEqual([1, 1, 1, 1]);
+  expect(UNIT_BY_ID.lapulapu).toMatchObject({ tier: 2, traits: ['dawnbreaker', 'dauntless'], seasons: [8], range: 1, mana: 40, attackTicks: 12, armor: 36 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.lapulapu, s as Star).hp)).toEqual([2025, 3645, 6550]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.lapulapu, s as Star).atk)).toEqual([120, 180, 240]);
+});
+
+test('Penalty Zone (Tereza): leaps to the crowd; the 3x3 is stunned and hit, she shields; the caught take the strikes anywhere', () => {
+  for (const star of [1, 2] as Star[]) {
+    // Three packed at the top right, one far away.
+    const b = fakeBattle([{ x: 5, y: 1 }, { x: 6, y: 1 }, { x: 5, y: 0 }, { x: 0, y: 4 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.tereza, star);
+    b.cast('penaltyzone');
+    const i = star - 1;
+    const atk = b.caster.stats.atk;
+    expect(b.log.dashes.length).toBe(1);
+    const caught = [1, 2, 3];
+    expect(b.log.hits.map((h) => h.target).sort()).toEqual(caught);
+    expect(b.log.hits.every((h) => h.raw === atk * PENALTY_ZONE.atk[i])).toBe(true);
+    expect(b.log.stuns.map((s) => [s.target, s.seconds]).sort()).toEqual(caught.map((t) => [t, 0.6]));
+    expect(b.log.shields).toEqual([{ amount: b.caster.maxHp * PENALTY_ZONE.shield[i], seconds: PENALTY_ZONE.shieldSeconds }]);
+    expect(b.log.repeats.map((r) => [r.seconds, r.times])).toEqual([[0.5, 3]]);
+    b.enemies[0].x = 0; // leaves the zone: still struck
+    b.log.repeats[0].fn();
+    expect(b.log.hits.slice(3).map((h) => [h.target, h.raw, h.effect]).sort()).toEqual(caught.map((t) => [t, atk * PENALTY_ZONE.penalty[i], 'penaltyzoneStrike']));
+  }
+  // 3 stars: the middle of the board, every enemy caught, 5 strikes.
+  const b = fakeBattle([{ x: 5, y: 1 }, { x: 6, y: 1 }, { x: 0, y: 4 }]);
+  b.caster.star = 3;
+  b.caster.stats = unitStats(UNIT_BY_ID.tereza, 3);
+  b.cast('penaltyzone');
+  expect([b.caster.x, b.caster.y]).toEqual([3, 3]); // the 7x6 board's middle, on her side of the tie
+  expect(b.log.hits.map((h) => h.target).sort()).toEqual([1, 2, 3]);
+  expect(b.log.repeats.map((r) => [r.seconds, r.times])).toEqual([[0.5, 5]]);
+});
+
+test("Tereza's passive: her attacks also hit every other enemy next to her", () => {
+  const b = fakeBattle([{ x: 3, y: 4 }, { x: 2, y: 5 }, { x: 4, y: 4 }, { x: 3, y: 2 }]);
+  b.caster.stats = unitStats(UNIT_BY_ID.tereza, 1);
+  b.onHit('penaltyzone');
+  expect(b.log.hits.map((h) => [h.target, h.raw, h.basic])).toEqual([2, 3].map((t) => [t, b.caster.stats.atk, true]));
+  expect(UNIT_BY_ID.tereza).toMatchObject({ tier: 5, traits: ['dawnbreaker', 'defender'], seasons: [8], range: 1, mana: 50, attackTicks: 17, armor: 36 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.tereza, s as Star).hp)).toEqual([4335, 7805, 53760]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.tereza, s as Star).atk)).toEqual([245, 365, 785]);
+});
+
+test("Season 8's Si Yun Yin: 2-gold Spectre / Hunter, own stats, season 7's bite with own damage", () => {
+  const u = UNIT_BY_ID.siyunyin8;
+  expect(u).toMatchObject({ tier: 2, traits: ['spectre', 'hunter'], seasons: [8], range: 1, mana: 30, attackTicks: 12, skill: 'rendingbite8' });
+  expect([1, 2, 3].map((s) => unitStats(u, s as Star).hp)).toEqual([2025, 3645, 6550]);
+  expect([1, 2, 3].map((s) => unitStats(u, s as Star).atk)).toEqual([120, 180, 240]);
+  for (const star of [1, 2, 3] as const) {
+    const b = fakeBattle([{ x: 3, y: 4 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(u, star);
+    b.cast('rendingbite8');
+    const d = RENDING_BITE_8.defense[star - 1];
+    expect(b.log.hits.map((h) => h.raw)).toEqual([b.caster.stats.atk * [2.8, 2.8, 3.8][star - 1]]);
+    expect(b.log.debuffs.map((x) => x.amount)).toEqual([{ armor: d, mr: d }]);
+  }
+});
+
+test("Season 8's Mathilda is season 7's in every way but her synergies: Spectre / Stargazer", () => {
+  const { id, traits, seasons, ...body } = UNIT_BY_ID.mathilda8;
+  const { id: _i, traits: old, ...s7 } = UNIT_BY_ID.mathilda;
+  expect(body).toEqual(s7);
+  expect([traits, seasons, old]).toEqual([['spectre', 'stargazer'], [8], ['storyweaver', 'stargazer']]);
+});
+
+test("Season 8's Altus: season 7's as Spectre / Defender, the same slam without the protagonist version", () => {
+  const { id, traits, seasons, skill, ...body } = UNIT_BY_ID.altus8;
+  const { id: _i, traits: old, skill: oldSkill, ...s7 } = UNIT_BY_ID.altus;
+  expect(body).toEqual(s7);
+  expect([traits, seasons, old, skill, oldSkill]).toEqual([['spectre', 'defender'], [8], ['storyweaver', 'defender'], 'talesend8', 'talesend']);
+  expect(SKILLS.talesend8.desc).not.toContain('protagonist');
+  // The same hits as season 7's (not the protagonist).
+  const cells = [{ x: 3, y: 4 }, { x: 2, y: 4 }, { x: 3, y: 2 }];
+  const a = fakeBattle(cells);
+  a.cast('talesend8');
+  const b = fakeBattle(cells);
+  b.cast('talesend');
+  expect(a.log.hits).toEqual(b.log.hits);
+  expect(a.log.buffs).toEqual(b.log.buffs);
+});
+
+test('Jawbreak (Jawbreaker): an empowered attack that stuns 0.6s; the fight starts with a shield on it and the allies beside it', () => {
+  for (const star of [1, 3] as Star[]) {
+    const b = fakeBattle([{ x: 3, y: 4 }]);
+    b.caster.star = star;
+    b.caster.stats = unitStats(UNIT_BY_ID.jawbreaker, star);
+    b.cast('jawbreak');
+    const i = star - 1;
+    expect(b.log.hits).toEqual([{ target: 1, raw: b.caster.stats.atk * (1 + JAWBREAK.bonus[i]), effect: 'jawbreak', basic: true }]);
+    expect(b.log.stuns).toEqual([{ target: 1, seconds: 0.6 }]);
+  }
+  expect(SKILLS.jawbreak.desc).toContain('stuns the target');
+  expect(UNIT_BY_ID.jawbreaker).toMatchObject({ tier: 1, traits: ['spectre', 'fighter'], seasons: [8], range: 1, mana: 40, attackTicks: 12, armor: 36 });
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.jawbreaker, s as Star).hp)).toEqual([1840, 3310, 5520]);
+  expect([1, 2, 3].map((s) => unitStats(UNIT_BY_ID.jawbreaker, s as Star).atk)).toEqual([110, 165, 220]);
+});
+
+test("Season 8's Hilman is season 7's in every way but his synergies: Spectre / Dauntless", () => {
+  const { id, traits, seasons, ...body } = UNIT_BY_ID.hilman8;
+  const { id: _i, traits: old, ...s7 } = UNIT_BY_ID.hilman;
+  expect(body).toEqual(s7);
+  expect([traits, seasons, old]).toEqual([['spectre', 'dauntless'], [8], ['astral', 'dauntless']]);
+});
+
+describe('Mirror Veil', () => {
+  test('Valentina: 5-gold Spectre / Mage, hand-set stats, magic attacks', () => {
+    const u = UNIT_BY_ID.valentina;
+    expect(u).toMatchObject({ tier: 5, traits: ['spectre', 'mage'], seasons: [8], range: 4, mana: 50, attackTicks: 12, attackType: 'magic', skill: 'mirrorveil' });
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).hp)).toEqual([3565, 6415, 44205]);
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).ap)).toEqual([175, 265, 565]);
+  });
+
+  test('dashes to safety, 6 missiles at random enemies, one copy left where she stood; at most 3', () => {
+    const b = fakeBattle([{ x: 3, y: 1 }, { x: 4, y: 1 }]);
+    b.caster.stats = unitStats(UNIT_BY_ID.valentina, 1);
+    b.cast('mirrorveil');
+    expect(b.log.dashes).toEqual([{ x: 6, y: 5 }]);
+    expect(b.log.hits.map((h) => [h.raw, h.effect])).toEqual(Array(6).fill([b.caster.stats.ap * 1.4, 'mirrorveil']));
+    expect(b.log.hitTypes).toEqual(Array(6).fill('magic'));
+    expect(b.log.rolls).toEqual(Array(6).fill(2));
+    expect(b.log.summons.map((m) => [m.x, m.y, m.maxHp, m.skill.atk])).toEqual([[3, 5, 500, b.caster.stats.ap * 0.5]]);
+    for (let n = 0; n < 4; n++) b.cast('mirrorveil');
+    expect(b.log.summons).toHaveLength(MIRROR_VEIL.maxCopies);
+  });
+
+  test('at 3 stars she leaves all 3 copies at once, at 80%', () => {
+    const b = fakeBattle([{ x: 3, y: 1 }]);
+    b.caster.star = 3;
+    b.caster.stats = unitStats(UNIT_BY_ID.valentina, 3);
+    b.cast('mirrorveil');
+    expect(b.log.summons.map((m) => m.skill.atk)).toEqual(Array(3).fill(b.caster.stats.ap * 0.8));
+    expect(b.log.hits[0].raw).toBe(b.caster.stats.ap * 6.1);
+  });
+
+  test('in combat: her copy appears and attacks on its own, with magic', () => {
+    const state = createGame(3, [
+      { id: 'a', name: 'A', isBot: false },
+      { id: 'b', name: 'B', isBot: false },
+    ]);
+    const [a, b] = state.players;
+    for (const p of state.players) {
+      p.board.fill(null);
+      p.bench.fill(null);
+      p.items = [];
+    }
+    a.board[17] = { uid: 1, defId: 'valentina', star: 1 };
+    b.board[3] = { uid: 2, defId: 'paladin', star: 2 };
+    b.board[4] = { uid: 3, defId: 'paladin', star: 2 };
+    const r = simulateCombat({ rng: 2 }, a, b);
+    const summon = r.events.find((e) => e.type === 'summon');
+    if (summon?.type !== 'summon') throw new Error('no copy');
+    expect(summon.fighter.defId).toBe('valentinacopy');
+    expect(r.events.some((e) => e.type === 'attack' && e.id === summon.fighter.id)).toBe(true);
+    expect(r.events.some((e) => e.type === 'skill' && e.id === summon.fighter.id)).toBe(false);
+  });
+});
+
+describe('Frost Charge', () => {
+  test('Kupa: 3-gold Frost Rider / Fighter mount, hand-set stats', () => {
+    const u = UNIT_BY_ID.kupa;
+    expect(u).toMatchObject({ tier: 3, traits: ['frostrider', 'fighter'], seasons: [8], ride: 'mount', range: 1, mana: 40, attackTicks: 12, skill: 'kupacharge' });
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).hp)).toEqual([2575, 4635, 8760]);
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).atk)).toEqual([145, 215, 285]);
+  });
+
+  test('alone: a physical nuke on its target, then +50% attack speed for 5s', () => {
+    for (const star of [1, 2, 3] as const) {
+      const b = fakeBattle([{ x: 3, y: 4 }]);
+      b.caster.star = star;
+      b.caster.stats = unitStats(UNIT_BY_ID.kupa, star);
+      b.cast('kupacharge');
+      expect(b.log.hits).toEqual([{ target: 1, raw: b.caster.stats.atk * [5.25, 5.35, 8.7][star - 1], effect: 'kupacharge', basic: false }]);
+      expect(b.log.hitTypes).toEqual(['physical']);
+      expect(b.log.buffs).toEqual([{ target: 0, mods: [{ stat: 'attackSpeed', add: 0.5 }], seconds: 5, effect: 'kupacharge' }]);
+    }
+    expect(KUPA_CHARGE.seconds).toBe(5);
+  });
+
+  test('ridden: each time the rider casts its own skill, the rider gains +50% attack speed for 5s', () => {
+    UNIT_BY_ID.frRider2 = { ...UNIT_BY_ID.jawbreaker, id: 'frRider2', ride: 'rider', mana: 10, starStats: { ...UNIT_BY_ID.jawbreaker.starStats!, mana: [10, 10, 10] } };
+    try {
+      const state = createGame(3, [
+        { id: 'a', name: 'A', isBot: false },
+        { id: 'b', name: 'B', isBot: false },
+      ]);
+      const [a, b] = state.players;
+      for (const p of state.players) {
+        p.board.fill(null);
+        p.bench.fill(null);
+        p.items = [];
+      }
+      a.board[2] = { uid: 1, defId: 'kupa', star: 1 };
+      a.board[CELLS + 2] = { uid: 2, defId: 'frRider2', star: 1 }; // in Kupa's saddle
+      b.board[3] = { uid: 3, defId: 'paladin', star: 3 };
+      const r = simulateCombat({ rng: 2 }, a, b);
+      const rider = r.fighters.find((f) => f.defId === 'frRider2')!.id;
+      expect(r.fighters.some((f) => f.defId === 'kupa')).toBe(false);
+      const casts = r.events.filter((e) => e.type === 'skill' && e.id === rider);
+      const charges = r.events.filter((e) => e.type === 'buff' && e.id === rider && e.effect === 'kupacharge');
+      expect(casts.length).toBeGreaterThan(0);
+      expect(charges.length).toBe(casts.length);
+      expect(r.events.some((e) => e.type === 'skill' && e.skill === 'kupacharge')).toBe(false);
+    } finally {
+      delete UNIT_BY_ID.frRider2;
+    }
+  });
+});
+
+describe('Stampede', () => {
+  test('Barbiel: 3-gold Frost Rider / Defender mount, hand-set stats', () => {
+    const u = UNIT_BY_ID.barbiel;
+    expect(u).toMatchObject({ tier: 3, traits: ['frostrider', 'defender'], seasons: [8], ride: 'mount', range: 1, mana: 60, attackTicks: 12, skill: 'barbielstomp' });
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).hp)).toEqual([2840, 5115, 9665]);
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).atk)).toEqual([135, 205, 275]);
+  });
+
+  test('alone: stomps the 3x1 row in front (physical), stunning 0.5s; nothing further back', () => {
+    for (const star of [1, 2, 3] as const) {
+      // Caster at (3, 5): the front row is y 4, x 2-4.
+      const b = fakeBattle([{ x: 2, y: 4 }, { x: 4, y: 4 }, { x: 5, y: 4 }, { x: 3, y: 3 }]);
+      b.caster.star = star;
+      b.caster.stats = unitStats(UNIT_BY_ID.barbiel, star);
+      b.cast('barbielstomp');
+      const raw = b.caster.stats.atk * [4.95, 4.95, 7.5][star - 1];
+      expect(b.log.hits.map((h) => [h.target, h.raw])).toEqual([[1, raw], [2, raw]]);
+      expect(b.log.hitTypes).toEqual(['physical', 'physical']);
+      expect(b.log.stuns).toEqual([{ target: 1, seconds: 0.5 }, { target: 2, seconds: 0.5 }]);
+    }
+  });
+
+  test('ridden: charges to the crowd stunning everyone in its path for 1s, stays 2s (rooted), then rides back', () => {
+    // Rider at (3, 5); a blocker in the path at (3, 4); the crowd around (3, 1).
+    const b = fakeBattle([{ x: 3, y: 4 }, { x: 2, y: 0 }, { x: 3, y: 0 }, { x: 4, y: 0 }]);
+    SKILLS.barbielstomp.ridden!(b.api, b.caster, 1);
+    const to = b.log.dashes[0];
+    expect(b.log.hits).toEqual([]);
+    expect(b.log.stuns).toContainEqual({ target: 1, seconds: BARBIEL_STOMP.chargeStun });
+    expect([b.caster.x, b.caster.y]).toEqual([to.x, to.y]);
+    expect(b.log.stances).toEqual([{ rooted: true }]);
+    // A second cast while away starts no new charge.
+    SKILLS.barbielstomp.ridden!(b.api, b.caster, 1);
+    expect(b.log.dashes).toHaveLength(1);
+    expect(b.log.repeats.map((r) => [r.seconds, r.times])).toEqual([[BARBIEL_STOMP.stay, 1]]);
+    b.log.repeats[0].fn();
+    expect([b.caster.x, b.caster.y]).toEqual([3, 5]);
+    expect(b.log.stances).toEqual([{ rooted: true }, { rooted: false }]);
+  });
+
+  test('in a fight: the riding rider charges out and back on its casts', () => {
+    UNIT_BY_ID.frRider3 = { ...UNIT_BY_ID.jawbreaker, id: 'frRider3', ride: 'rider', mana: 10, starStats: { ...UNIT_BY_ID.jawbreaker.starStats!, mana: [10, 10, 10] } };
+    try {
+      const state = createGame(3, [
+        { id: 'a', name: 'A', isBot: false },
+        { id: 'b', name: 'B', isBot: false },
+      ]);
+      const [a, b] = state.players;
+      for (const p of state.players) {
+        p.board.fill(null);
+        p.bench.fill(null);
+        p.items = [];
+      }
+      a.board[16] = { uid: 1, defId: 'barbiel', star: 1 };
+      a.board[CELLS + 16] = { uid: 2, defId: 'frRider3', star: 1 }; // in Barbiel's saddle
+      for (const cell of [2, 3, 4]) b.board[cell] = { uid: 10 + cell, defId: 'paladin', star: 3 };
+      const r = simulateCombat({ rng: 2 }, a, b);
+      const rider = r.fighters.find((f) => f.defId === 'frRider3')!.id;
+      const charges = r.events.filter((e) => e.type === 'dash' && e.id === rider && e.effect === 'barbielstompCharge');
+      expect(charges.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      delete UNIT_BY_ID.frRider3;
+    }
+  });
+});
+
+describe('Lion Roar', () => {
+  test('Leo: 1-gold Frost Rider / Hunter mount, hand-set stats', () => {
+    const u = UNIT_BY_ID.leo;
+    expect(u).toMatchObject({ tier: 1, traits: ['frostrider', 'hunter'], seasons: [8], ride: 'mount', range: 1, mana: 30, attackTicks: 12, skill: 'leoroar' });
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).hp)).toEqual([1550, 2790, 4650]);
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).atk)).toEqual([80, 120, 160]);
+  });
+
+  test('alone: a physical nuke on its target and a max-hp shield', () => {
+    for (const star of [1, 2, 3] as const) {
+      const b = fakeBattle([{ x: 3, y: 4 }]);
+      b.caster.star = star;
+      b.caster.stats = unitStats(UNIT_BY_ID.leo, star);
+      b.cast('leoroar');
+      expect(b.log.hits).toEqual([{ target: 1, raw: b.caster.stats.atk * [4.65, 4.65, 6.25][star - 1], effect: 'leoroar', basic: false }]);
+      expect(b.log.hitTypes).toEqual(['physical']);
+      expect(b.log.shields).toEqual([{ amount: b.caster.maxHp * [0.12, 0.12, 0.15][star - 1], seconds: LEO_ROAR.shieldSeconds }]);
+    }
+  });
+
+  test('ridden: allies around the rider (not the rider, not enemies, not further off) gain 35% attack and magic attack', () => {
+    const b = fakeBattle([{ x: 3, y: 4 }]);
+    const stats = { ...b.caster.stats, atk: 200, ap: 100 };
+    const ally = (id: number, x: number, y: number) => ({ id, side: 0 as const, star: 1, hp: 1000, maxHp: 1000, dealt: 0, chosen: null, x, y, stats, skill: {} });
+    b.allies.push(ally(7, 2, 5), ally(8, 4, 4), ally(9, 1, 5));
+    SKILLS.leoroar.ridden!(b.api, b.caster, 1);
+    const mods = [{ stat: 'atk', add: 70 }, { stat: 'ap', add: 35 }];
+    expect(b.log.buffs).toEqual([
+      { target: 7, mods, seconds: LEO_ROAR.roarSeconds, effect: 'leoroarRally' },
+      { target: 8, mods, seconds: LEO_ROAR.roarSeconds, effect: 'leoroarRally' },
+    ]);
+  });
+});
+
+describe('Frost Volley', () => {
+  test('Irina (S8): 2-gold Frost Rider / Deadeye rider, hand-set stats', () => {
+    const u = UNIT_BY_ID.irina8;
+    expect(u).toMatchObject({ name: 'Irina', tier: 2, traits: ['frostrider', 'deadeye'], seasons: [8], ride: 'rider', range: 4, mana: 40, attackTicks: 12, armor: 24, skill: 'frostvolley' });
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).hp)).toEqual([1705, 3070, 5520]);
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).atk)).toEqual([110, 165, 220]);
+  });
+
+  test('3 shots of 35% per attack; for 5s after a cast, 375/375/490% per attack; a recast refreshes the window', () => {
+    const b = fakeBattle([{ x: 3, y: 4 }]);
+    b.caster.star = 3;
+    const volley = () => SKILLS.frostvolley.volley!(b.caster);
+    expect(volley()).toEqual({ shots: 3, power: 0.35 });
+    b.cast('frostvolley');
+    expect(b.log.repeats[0]).toMatchObject({ seconds: FROST_VOLLEY.seconds, times: 1 });
+    expect(volley()).toEqual({ shots: 3, power: 4.9 / 3 });
+    b.cast('frostvolley');
+    b.log.repeats[0].fn(); // the first cast's timer runs out: the recast's window is still on
+    expect(volley().power).toBe(4.9 / 3);
+    b.log.repeats[1].fn();
+    expect(volley()).toEqual({ shots: 3, power: 0.35 });
+  });
+});
+
+describe('Frostbound Sweep', () => {
+  test('Leomord: 4-gold Frost Rider / Weapon Master rider, hand-set stats', () => {
+    const u = UNIT_BY_ID.leomord;
+    expect(u).toMatchObject({ tier: 4, traits: ['frostrider', 'weaponmaster'], seasons: [8], ride: 'rider', range: 1, mana: 50, attackTicks: 12, skill: 'leomordswing' });
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).hp)).toEqual([3545, 6380, 15770]);
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).atk)).toEqual([200, 275, 410]);
+  });
+
+  test('active: an empowered hit on every enemy around it (not further off), then a max-hp shield', () => {
+    for (const star of [1, 2, 3] as const) {
+      const b = fakeBattle([{ x: 3, y: 4 }, { x: 4, y: 4 }, { x: 3, y: 7 }]);
+      b.caster.star = star;
+      b.caster.stats = unitStats(UNIT_BY_ID.leomord, star);
+      b.cast('leomordswing');
+      const raw = b.caster.stats.atk * (1 + LEOMORD_SWING.bonus[star - 1]);
+      expect(b.log.hits).toEqual([1, 2].map((target) => ({ target, raw, effect: 'leomordswing', basic: true })));
+      expect(b.log.shields).toEqual([{ amount: b.caster.maxHp * LEOMORD_SWING.shield[star - 1], seconds: LEOMORD_SWING.shieldSeconds }]);
+    }
+  });
+
+  test('passive: only while riding, a basic attack also hits the other enemies around it', () => {
+    const b = fakeBattle([{ x: 3, y: 4 }, { x: 4, y: 4 }, { x: 3, y: 7 }]);
+    b.caster.stats = unitStats(UNIT_BY_ID.leomord, 1);
+    SKILLS.leomordswing.onBasicHit!(b.api, b.caster, b.enemies[0]);
+    expect(b.log.hits).toEqual([]);
+    (b.caster as { mount?: object }).mount = { defId: 'kupa', star: 1 };
+    SKILLS.leomordswing.onBasicHit!(b.api, b.caster, b.enemies[0]);
+    expect(b.log.hits).toEqual([{ target: 2, raw: b.caster.stats.atk, effect: 'leomordswingSplash', basic: true }]);
+  });
+});
+
+describe('Glacial Spears', () => {
+  test('Popol: 5-gold Frost Rider / Phasewarper rider, hand-set stats', () => {
+    const u = UNIT_BY_ID.popol;
+    expect(u).toMatchObject({ tier: 5, traits: ['frostrider', 'phasewarper'], seasons: [8], ride: 'rider', range: 4, mana: 40, attackTicks: 12, armor: 24, skill: 'popolspear' });
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).hp)).toEqual([3565, 6415, 44205]);
+    expect([1, 2, 3].map((s) => unitStats(u, s as Star).atk)).toEqual([220, 300, 705]);
+  });
+
+  test('27 spears over time at random enemies, each a hit and a brittle freeze; wolves only at 3 stars', () => {
+    for (const star of [1, 3] as const) {
+      const b = fakeBattle([{ x: 3, y: 1 }]);
+      b.caster.star = star;
+      b.cast('popolspear');
+      const atk = b.caster.stats.atk;
+      expect(b.log.hits.length).toBe(star === 3 ? 27 : 0);
+      expect(b.log.immune).toEqual(star === 3 ? [27 * POPOL_SPEARS.every] : []);
+      if (star === 3) expect(b.log.hits[0]).toMatchObject({ raw: atk * 8, effect: 'popolspearWolf' });
+      expect(b.log.repeats[0]).toMatchObject({ seconds: POPOL_SPEARS.every, times: 27 });
+      b.log.hits.length = 0;
+      b.log.repeats[0].fn();
+      expect(b.log.hits).toEqual([{ target: 1, raw: atk * POPOL_SPEARS.atk[star - 1], effect: 'popolspear', basic: false }]);
+      expect(b.log.freezes).toEqual([{ target: 1, seconds: POPOL_SPEARS.freeze[star - 1], raw: atk * POPOL_SPEARS.shatter[star - 1], effect: 'popolspear' }]);
+    }
+  });
+
+  test('in combat: a frozen enemy that takes damage thaws at once and blows up', () => {
+    const state = createGame(10, [
+      { id: 'a', name: 'A', isBot: false },
+      { id: 'b', name: 'B', isBot: false },
+    ]);
+    const [a, b] = state.players;
+    for (const p of state.players) {
+      p.board.fill(null);
+      p.bench.fill(null);
+      p.items = [];
+    }
+    a.board[17] = { uid: 1, defId: 'popol', star: 2 };
+    b.board[3] = { uid: 3, defId: 'titan', star: 3 };
+    const r = simulateCombat({ rng: 3 }, a, b);
+    const shatters = r.events.filter((e) => e.type === 'effect' && e.effect === 'popolspearShatter');
+    expect(shatters.length).toBeGreaterThan(0);
+    // Each blast comes right as its freeze is cut short (a stun event ending on that very tick).
+    for (const s of shatters) expect(r.events.some((e) => e.type === 'stun' && e.t === s.t && e.until === s.t)).toBe(true);
+  });
+});

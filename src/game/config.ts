@@ -75,9 +75,21 @@ export const CHEST_OFFER = 3;
 export const CREEP_ROUND = 1;
 export const EQUIPMENT_ROUND_SUB = 3;
 
-// Power cards: one pick on each of these monster rounds (II-3, III-3). Each round's tier (same for every
-// player) is rolled once at the start of the match, independently, each tier equally likely.
-export const POWER_CARD_ROUNDS = [roundAt(2, EQUIPMENT_ROUND_SUB), roundAt(3, EQUIPMENT_ROUND_SUB)];
+// Power cards: one pick on each of these rounds (I-2, II-3, III-3). Each round's tier (same for every player) is
+// rolled once at the start of the match, independently, each tier equally likely; the wheel changes that.
+export const POWER_CARD_ROUNDS = [COMMANDER_CARD_ROUND, roundAt(2, EQUIPMENT_ROUND_SUB), roundAt(3, EQUIPMENT_ROUND_SUB)];
+// The wheel, spun once after the commander pick, sets the match's power card rule (same for every player):
+// gold: every power card round is gold; economic: gold too, and only economic cards (ECONOMIC_CARDS) are dealt;
+// commander: I-2 is the commander card pick instead of a power card; blessing1 / blessing2: the first / second power
+// card round is purple or gold, and deals only Badges (purple) and Blessings (gold); hero: every power card pick also
+// gives a random 3, 4 or 5-gold hero; early: the power cards come on EARLY_POWER_ROUNDS instead.
+export const WHEEL_RULES = ['gold', 'economic', 'commander', 'blessing1', 'blessing2', 'hero', 'early'] as const;
+export const EARLY_POWER_ROUNDS = [roundAt(1, 2), roundAt(1, 3), roundAt(1, 4)];
+export const HERO_GIFT_COSTS = [3, 4, 5];
+// The match's power card rounds.
+export const powerRoundsOf = (wheel?: string): readonly number[] => (wheel === 'early' ? EARLY_POWER_ROUNDS : POWER_CARD_ROUNDS);
+// The power card round a blessing wheel restricts, if any.
+export const blessingRound = (wheel?: string) => (wheel === 'blessing1' ? POWER_CARD_ROUNDS[0] : wheel === 'blessing2' ? POWER_CARD_ROUNDS[1] : undefined);
 export const POWER_TIERS = ['blue', 'purple', 'gold'] as const;
 export const isEquipmentRound = (round: number) => {
   const { stage, sub } = stageRound(round);

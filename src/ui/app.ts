@@ -1,4 +1,5 @@
 import { powersOf, type MarkKind } from '../game/commanders';
+import { seasonOf } from '../game/seasons';
 import { iconize } from './icons/emoji';
 import { applyAction, type Action } from '../game/actions';
 import type { CombatEvent } from '../game/combat';
@@ -48,6 +49,7 @@ import {
   type GearPick,
   type RailPanel,
   commanderPickHtml,
+  wheelHtml,
   cardOfferHtml,
   powerOfferHtml,
   factionOrbOfferHtml,
@@ -71,6 +73,8 @@ const BOX_REVEAL_MS = 700; // between Box round picks shown
 
 // Owns UI state and input. The board and bench live on the Pixi stage; everything else is HTML,
 // re-rendered region by region after each action so the canvas is never torn down.
+const WHEEL_MS = 3600;
+
 export async function mountApp(root: HTMLElement, state: GameState, playerId: string): Promise<void> {
   let toastTimer = 0;
   // Set while a fight is on screen; the stage plays it and the shop is locked.
@@ -115,6 +119,8 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
   let demonAltarOpen: DemonAltarKey | null = null; // Dracula's altar modal
   let altarSpin: AltarSpin | null = null; // its draw playing out, after a discard
   let spinTimer = 0;
+  let wheel: 'spinning' | 'done' | 'closed' = state.wheel ? 'spinning' : 'closed'; // the power card wheel, after the commander pick
+  let wheelStart = 0; // when its spin began; a re-render picks the spin up where it was
   let ritualOpen: 'offer' | 'copy' | null = null; // Moscow's Shadow Altar picker
   let blessOpen = false; // Lunox's blessing picker
   let essenceOpen = false; // Luo Yi's altar picker
@@ -295,6 +301,10 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
     dragging(on) {
       root.classList.toggle('dragging', on);
     },
+    dismount(uid) {
+      if (combat) return;
+      dispatch({ type: 'dismount', unit: uid });
+    },
   });
 
   function renderPanel(): void {
@@ -352,7 +362,7 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
     slot('shop').innerHTML = iconize(shopDockHtml(p, state.round, combat !== null, state.chosen, incomeOpen, state.pool, new Set(lineup ? lineupGuide(lineup).map((g) => g.defId) : [])));
     slot('grave').innerHTML = iconize(`<div class="graves">${essenceAltarHtml(p)}${graveHtml(p)}${sideShopsHtml(p)}</div>`);
     // You, bottom left, right above your gold.
-    slot('commander').innerHTML = iconize(`<div class="left-commander">${commanderPanelHtml(p, shownHp(p), state.round, commanderOpen, state.powerTiers, hpBefore ? shieldBefore : (p.shield ?? 0))}</div>`);
+    slot('commander').innerHTML = iconize(`<div class="left-commander">${commanderPanelHtml(p, shownHp(p), state.round, commanderOpen, state.powerTiers, hpBefore ? shieldBefore : (p.shield ?? 0), state.wheel)}</div>`);
     slot('side').innerHTML = iconize(`<div class="side">
       ${playersHtml(
         state.players.filter((o) => o.id !== playerId),
@@ -366,17 +376,17 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
     const scrolled = new Map<string, [number, number]>();
     for (const el of slot('overlays').querySelectorAll<HTMLElement>('[data-keep-scroll]')) scrolled.set(el.dataset.keepScroll!, [el.scrollTop, el.scrollLeft]);
     slot('overlays').innerHTML = iconize([
-      galleryOpen ? galleryHtml(p, state.chosen, galleryTab, state.powerTiers, cardTier) : '',
+      galleryOpen ? galleryHtml(p, state.chosen, galleryTab, state.powerTiers, cardTier, state.wheel, seasonOf(state)) : '',
       matchOpen && !over ? matchDetailHtml(state, playerId, matchFresh) : '', // under a trait opened from it
-      openTrait ? traitDetailHtml(openTrait, p, state.chosen) : '',
+      openTrait ? traitDetailHtml(openTrait, p, state.chosen, true, seasonOf(state)) : '',
       poolOpen ? poolHtml(p, state.pool) : '', // under a hero's info opened from it
       rewardPick && p.rewardOffer?.[rewardPick] ? rewardPickHtml(p, rewardPick) : '', // under a Wanderer's card opened from it
       openUnitInfo ? unitInfoHtml(openUnitInfo, p) : '',
       openItemInfo ? itemInfoHtml(openItemInfo) : '',
       openBearer !== null && p.items.some((i) => i.uid === openBearer) ? bearerDetailHtml(p, openBearer, state.chosen) : '',
       openItem !== null && p.items.some((i) => i.uid === openItem) ? itemDetailHtml(p, openItem, !combat, state.chosen) : '',
-      orbFor !== null && p.orbs.length ? orbChoiceHtml(p, orbFor) : '',
-      mistPick !== null && p.mistShop ? mistChoiceHtml(p, mistPick) : '',
+      orbFor !== null && p.orbs.length ? orbChoiceHtml(p, orbFor, seasonOf(state)) : '',
+      mistPick !== null && p.mistShop ? mistChoiceHtml(p, mistPick, seasonOf(state)) : '',
       mirrorOpen && p.mirrors ? mirrorPickHtml(p) : '',
       duplicatorOpen && p.duplicators ? duplicatorPickHtml(p) : '',
       enhancerOpen && p.enhancers ? enhancerPickHtml(p) : '',
@@ -387,6 +397,7 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
       essenceOpen && powersOf(p).essence ? essencePickHtml(p) : '',
       bloodOpen && p.blood?.uses ? bloodPickHtml(p) : '',
       !p.commander ? commanderPickHtml(commanderPreview) : '',
+      p.commander && wheel !== 'closed' && state.wheel ? wheelHtml(state.wheel, wheel === 'done') : '',
       p.johnnie?.offer.length && !combat && !denHidden ? johnnieOfferHtml(p) : '',
       p.commander && p.cardOffer?.length && !combat && !cardsHidden ? cardOfferHtml(p) : '',
       p.commander && p.powerOffer && !p.cardOffer?.length && !combat && !cardsHidden ? powerOfferHtml(state, p) : '',
@@ -399,6 +410,23 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
       over ? gameOverHtml(p, state.players.length, state) : '',
     ].join(''));
     layoutMasonry(slot('overlays'));
+    // The wheel spins in JS, not CSS: overlays are rebuilt on every render, and a CSS animation would restart.
+    const spinning = slot('overlays').querySelector<HTMLElement>('.wheel.spinning');
+    if (spinning) {
+      if (!wheelStart) {
+        wheelStart = performance.now();
+        setTimeout(() => {
+          wheel = 'done';
+          render();
+        }, WHEEL_MS + 250);
+      }
+      spinning.animate([{ transform: 'rotate(0deg)' }, { transform: `rotate(${spinning.style.getPropertyValue('--turn')})` }], {
+        duration: WHEEL_MS,
+        delay: wheelStart - performance.now(),
+        easing: 'cubic-bezier(.15, .7, .2, 1)',
+        fill: 'both',
+      });
+    }
     // Show the next Box round pick after a beat.
     if (boxOpen() && boxShown < state.box!.picks.length && !boxTimer) {
       boxTimer = window.setTimeout(() => {
@@ -784,6 +812,10 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
         render();
       } else if (a === 'demonAltar') discardAltarReward(btn.dataset.altar as DemonAltarKey, Number(btn.dataset.discard));
       else if (a === 'pickCommander') dispatch({ type: 'pickCommander', commander: btn.dataset.commander! });
+      else if (a === 'wheelDone') {
+        wheel = 'closed';
+        render();
+      }
       else if (a === 'enhance') dispatch({ type: 'enhance', trait: btn.dataset.enhance! });
       else if (a === 'claimEnhance') dispatch({ type: 'claimEnhance', level: Number(btn.dataset.level) });
       else if (a === 'pickJohnnie') dispatch({ type: 'pickJohnnie', johnnie: btn.dataset.johnnie! });
@@ -912,6 +944,11 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
     if (e.key === 'Escape' && selectedUid !== null) return selectUnit(null);
     if (e.key === 'd' || e.key === 'D') dispatch({ type: 'reroll' });
     else if (e.key === 'f' || e.key === 'F') dispatch({ type: 'levelUp' });
+    else if ((e.key === 'r' || e.key === 'R') && selectedUid !== null) {
+      // Sell the hero whose card is open.
+      const from = unitLoc(selectedUid);
+      if (from) dispatch({ type: 'sell', from });
+    }
     else if (e.key === ' ') {
       e.preventDefault();
       if (combat) skip();

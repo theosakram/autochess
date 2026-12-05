@@ -1,4 +1,5 @@
 import { EQUIPMENT, ITEMS } from '../items';
+import { freeCell } from '../mount';
 import { BOARD_COLS, BOARD_ROWS, CARD_OFFER_SIZE } from '../config';
 import { nextInt, shuffle } from '../rng';
 import type { GameState, Loc, Player, Unit } from '../types';
@@ -190,7 +191,7 @@ export function payCard(state: GameState, p: Player, cardId: string): void {
   if (pickGloves.length) (p.gloves ??= []).push(...pickGloves); // Pacquiao's card
   // Lung's card: one random hero of the cost, handed over at each level (as Neon Zenith's are).
   if (levelHero) {
-    const pool = Object.values(UNIT_BY_ID).filter((u) => u.tier === levelHero.tier && u.shop !== false && !u.piece);
+    const pool = Object.values(UNIT_BY_ID).filter((u) => u.tier === levelHero.tier && u.id in state.pool && !u.piece);
     const unit = pool[nextInt(state, pool.length)].id;
     (p.chestTriggers ??= []).push(...levelHero.levels.map((level) => ({ level, unit })));
     checkChestTriggers(state, p);
@@ -323,7 +324,7 @@ export function syncBeast(state: GameState, p: Player): void {
     cell = back * BOARD_COLS + byCentre()[0];
     const bumped = p.board[cell]!;
     const bench = p.bench.indexOf(null);
-    const free = p.board.indexOf(null);
+    const free = freeCell(p.board);
     if (bench >= 0) p.bench[bench] = bumped;
     else if (free >= 0) p.board[free] = bumped;
     else return; // nowhere at all: it shows up once there's room

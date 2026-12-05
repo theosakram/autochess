@@ -1,3 +1,4 @@
+import { unitInSeason } from './seasons';
 import { describe, expect, test } from 'bun:test';
 import { memberSkills } from './combat';
 import { createGame, resolveCombat } from './game';
@@ -29,7 +30,7 @@ function field(p: Player, units: [defId: string, star: Star, cell: number][]): v
 
 describe('Mistbender', () => {
   test('three units at 1, 3, 5 gold crossing Dauntless, Fighter and Stargazer', () => {
-    const units = UNITS.filter((u) => u.shop !== false && u.traits.includes('mistbender')).sort((a, b) => a.tier - b.tier);
+    const units = UNITS.filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('mistbender')).sort((a, b) => a.tier - b.tier);
     expect(units.map((u) => u.tier)).toEqual([1, 3, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'mistbender'))).toEqual([['dauntless'], ['fighter'], ['stargazer']]);
   });

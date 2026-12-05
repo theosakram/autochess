@@ -181,6 +181,16 @@ export interface ItemDef {
   plunder?: { stun: number; goldCap: number };
   // Bonuses from the owned item's counter (Item.count), e.g. Supreme Blade's damage per execution.
   counted?: (count: number) => StatMod[];
+  // Skywrath Spear's Thundergod's Spear: once a fight, `delay` seconds in, `bolts` + (fights won, the item's counter)
+  // lightning bolts strike random enemies for `flat` + `share` x the holder's higher of attack and magic attack, true.
+  thunderGod?: { delay: number; flat: number; share: number; bolts: number };
+  // Horn of Prosperity's Wheat Spike: each fight the holder survives, `gold` gold and +1 to the counter.
+  wheatSpike?: { gold: number };
+  // Direwolf's Devastator's Giant Spirit God: each fight the holder kills anything, +1 to the counter.
+  spiritGod?: true;
+  // Supreme Crown's Supreme: every basic attack also deals `splash` x adaptive power, adaptive, to its target and the
+  // enemies within `radius` of it.
+  supreme?: { splash: number; radius: number };
   sheep?: { opening: number; onHit: number; cooldown: number; vulnerable?: number }; // vulnerable: + damage a sheep takes, while a sheep
   // Item slots it takes on its holder (default 1); it also counts as that many items wherever item count
   // matters (e.g. who leads a trait, Angela's halo).

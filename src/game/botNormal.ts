@@ -1,4 +1,5 @@
 import { applyAction } from './actions';
+import { freeCell } from './mount';
 import { pickRewards, interestBank, playEssence, placeMarks, playAltars, playBlood, playFreya, playHarley, playVal, playDemonAltars, playRing, playRitual, playJohnnie, playTrove, playTwilight, useOrb } from './bot';
 import { COMMANDERS } from './commanders';
 import { REROLL_COST, STAR_MULT, stageRound } from './config';
@@ -190,7 +191,7 @@ function field(state: GameState, p: Player): void {
   for (const u of chosen) {
     const at = p.bench.indexOf(u);
     if (at < 0) continue;
-    const to = p.board.indexOf(null);
+    const to = freeCell(p.board);
     if (to < 0) break;
     applyAction(state, p.id, { type: 'move', from: { area: 'bench', index: at }, to: { area: 'board', index: to } });
   }

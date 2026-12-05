@@ -308,6 +308,12 @@ const ICONS: Record<string, string> = {
     at(32, 40, 0.95, COIN) +
     `<rect x="8" y="6" width="5" height="9" fill="#e0394c" transform="rotate(25 10 10)"/><rect x="48" y="4" width="5" height="9" fill="#3cb8ff" transform="rotate(-30 50 8)"/>` +
     `<rect x="28" y="2" width="5" height="9" fill="#7fe0a0" transform="rotate(10 30 6)"/><circle cx="56" cy="22" r="3" fill="#ff6fa8"/><circle cx="6" cy="26" r="3" fill="#ffd23f"/>`,
+  // Rising Festivities: a party popper bursting with confetti and a coin.
+  risingFestivities:
+    `<path d="M6 58L20 22l22 22z" fill="#e0394c"/><path d="M13 40L24 51M16.5 31L33 47.5" stroke="#ffd23f" stroke-width="4"/>` +
+    at(44, 20, 0.5, COIN) +
+    `<rect x="26" y="6" width="5" height="9" fill="#3cb8ff" transform="rotate(-20 28 10)"/><rect x="52" y="40" width="5" height="9" fill="#7fe0a0" transform="rotate(30 54 44)"/>` +
+    `<circle cx="14" cy="12" r="3" fill="#ff6fa8"/><circle cx="58" cy="10" r="3" fill="#ffd23f"/><circle cx="36" cy="32" r="2.5" fill="#ff6fa8"/>`,
   // Death Oracle: a skull inside a crystal ball.
   deathOracle: `<circle cx="32" cy="28" r="24" fill="#2a5a4a"/>` + at(32, 28, 0.72, SKULL.replace(/#2a2032/g, '#3fe0a0')) + `<path d="M12 52h40l-4 8H16z" fill="#8a5530"/><path d="M16 18a18 18 0 0 1 8-8" fill="none" stroke="#bfffe0" stroke-width="2.5"/>`,
   // Copycat: a cat face.

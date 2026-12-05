@@ -51,3 +51,14 @@ export const talesEnd: SkillDef = {
     );
   },
 };
+
+// Season 8's Altus (Spectre / Defender): the same slam, without the protagonist version (no Storyweaver there).
+export const talesEnd8: SkillDef = {
+  ...talesEnd,
+  id: 'talesend8',
+  desc:
+    'Slams the ground: every enemy within 1 tile takes {ap} of magic attack as magic damage, and it gains +{def} armor and magic resist ' +
+    `for ${TALES_END.seconds}s.`,
+  damage: { ap: 'magic' },
+  values: () => ({ ap: TALES_END.ap.map(pct), def: TALES_END.defense.map(String) }),
+};

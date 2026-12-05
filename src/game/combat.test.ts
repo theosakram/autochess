@@ -1,6 +1,7 @@
 import { BASE_REWARD, baseReward, LOSE_STREAK_BONUS, WIN_GOLD, WIN_STREAK_BONUS } from './config';
 import { interest, recordFight, streakBonus } from './player';
 import { describe, expect, test } from 'bun:test';
+import { unitInSeason } from './seasons';
 import { defenseMult, simulateCombat, type CombatEvent } from './combat';
 import { BASE_CRIT_DAMAGE, BASE_DAMAGE, CAST_MULT, START_HP } from './config';
 import { createGame, isGameOver, resolveCombat, startRound } from './game';
@@ -338,11 +339,11 @@ describe('magic damage and skybringer', () => {
 });
 
 describe('deadeye', () => {
-  test('crit chance goes to every ally, crit damage only to Deadeyes', () => {
+  test('crit chance goes to every ally; Deadeyes get more, and crit damage', () => {
     const footman = unitStats(UNIT_BY_ID.footman, 1, { levels: { deadeye: 1 } });
     const deadeye = unitStats(UNIT_BY_ID.kari, 1, { levels: { deadeye: 1 } });
     expect(footman.critChance).toBe(DEADEYE.critChance[0]);
-    expect(deadeye.critChance).toBe(DEADEYE.critChance[0]);
+    expect(deadeye.critChance).toBeCloseTo(DEADEYE.critChance[0] + DEADEYE.memberChance[0]);
     expect(footman.critDamage).toBe(BASE_CRIT_DAMAGE);
     expect(deadeye.critDamage).toBe(BASE_CRIT_DAMAGE + DEADEYE.critDamage[0]);
   });
@@ -588,7 +589,7 @@ describe('physical and magic attack', () => {
 
 describe('defender', () => {
   test('six units at 1, 2, 3, 3, 4, 5 gold, crossing Astral, Mooneater, Cult of Fire, Storyweaver and Dragon Altar', () => {
-    const units = Object.values(UNIT_BY_ID).filter((u) => u.shop !== false && u.traits.includes('defender')).sort((a, b) => a.tier - b.tier);
+    const units = Object.values(UNIT_BY_ID).filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('defender')).sort((a, b) => a.tier - b.tier);
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 3, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'defender'))).toEqual([['astral'], ['mooneater'], ['cultoffire'], ['necromancer'], ['storyweaver'], ['dragonaltar']]);
   });
@@ -609,52 +610,31 @@ describe('defender', () => {
 describe('weapon master', () => {
   test('six units at 1, 2, 3, 4, 4, 5 gold, crossing Cult of Fire, Astral, Gustiwana, Dragon Altar and Skybringer', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('weaponmaster'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('weaponmaster'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 4, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'weaponmaster'))).toEqual([['cultoffire'], ['astral'], ['gustiwana', 'dauntless'], ['dragonaltar'], ['skybringer'], ['necromancer']]);
   });
 
-  test('every ally gains attack; only Weapon Masters get a Masterstroke', () => {
+  test('every ally gains hybrid lifesteal; Weapon Masters get double plus attack', () => {
     const plain = (id: string) => unitStats(UNIT_BY_ID[id], 1);
     for (const level of [1, 2, 3]) {
       const i = level - 1;
       const ally = unitStats(UNIT_BY_ID.footman, 1, { levels: { weaponmaster: level } });
       const master = unitStats(UNIT_BY_ID.thamar, 1, { levels: { weaponmaster: level } });
-      expect(ally.atk).toBe(Math.round(plain('footman').atk * (1 + WEAPON_MASTER.attack[i])));
-      expect([ally.masterstroke, ally.masterPen, ally.masterSteal]).toEqual([0, 0, 0]);
+      expect(ally.atk).toBe(plain('footman').atk);
+      expect([ally.lifesteal, ally.spellLifesteal]).toEqual([WEAPON_MASTER.lifesteal[i], WEAPON_MASTER.lifesteal[i]]);
       expect(master.atk).toBe(Math.round(plain('thamar').atk * (1 + WEAPON_MASTER.attack[i])));
-      expect(master.masterstroke).toBeCloseTo(WEAPON_MASTER.damage[i]);
-      expect(master.masterPen).toBeCloseTo(WEAPON_MASTER.pen[i]);
-      expect(master.masterSteal).toBeCloseTo(WEAPON_MASTER.steal[i]);
-      expect(master.lifesteal).toBe(0);
+      expect(master.lifesteal).toBeCloseTo(2 * WEAPON_MASTER.lifesteal[i]);
+      expect(master.spellLifesteal).toBeCloseTo(2 * WEAPON_MASTER.lifesteal[i]);
     }
-    // Each breakpoint is a clear step up.
-    for (const arr of [WEAPON_MASTER.attack, WEAPON_MASTER.damage, WEAPON_MASTER.pen, WEAPON_MASTER.steal]) expect(arr[0] < arr[1] && arr[1] < arr[2]).toBe(true);
-  });
-
-  test('every 3rd basic attack is a Masterstroke: it hits harder and heals', () => {
-    const state = newGame();
-    const [a, b] = state.players;
-    field(a, [['martin', 1, 3], ['cici', 1, 10]]);
-    field(b, [['titan', 3, 3]]);
-    const r = simulateCombat({ rng: 3 }, a, b);
-    const martin = r.fighters.findIndex((f) => f.defId === 'martin');
-    type Hit = Extract<CombatEvent, { type: 'attack' | 'cast' }>;
-    const hits = r.events.filter((e): e is Hit => e.type === 'attack' && e.id === martin);
-    expect(hits.length).toBeGreaterThanOrEqual(6);
-    hits.forEach((h, n) => expect(!!h.master).toBe((n + 1) % WEAPON_MASTER.every === 0));
-    const avg = (xs: Hit[]) => xs.reduce((sum, h) => sum + h.damage, 0) / xs.length;
-    expect(avg(hits.filter((h) => h.master))).toBeGreaterThan(avg(hits.filter((h) => !h.master)) * 1.4);
-    const strike = r.events.indexOf(hits.find((h) => h.master)!);
-    expect(r.events.slice(strike, strike + 4).some((e) => e.type === 'heal' && e.id === martin)).toBe(true);
   });
 });
 
 describe('fighter', () => {
   test('six units at 1, 2, 3, 3, 4, 5 gold, crossing Gustiwana, Storyweaver, Dragon Altar and Skybringer', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('fighter'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('fighter'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 3, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'fighter'))).toEqual([['gustiwana'], ['storyweaver'], ['mistbender'], ['spectre'], ['dragonaltar'], ['skybringer']]);
@@ -694,7 +674,7 @@ describe('fighter', () => {
 describe('dragon altar lineup', () => {
   test('1, 2, 3, 4, 4, 5 gold crossing Hunter, Stargazer, Deadeye, Weapon Master, Fighter and Defender', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('dragonaltar'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('dragonaltar'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 4, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'dragonaltar'))).toEqual([['hunter'], ['stargazer'], ['deadeye'], ['weaponmaster'], ['fighter'], ['defender']]);
@@ -704,7 +684,7 @@ describe('dragon altar lineup', () => {
 describe('dauntless', () => {
   test('six units at 1, 2, 3, 3, 4, 5 gold; Frank is Gustiwana, Weapon Master and Dauntless', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('dauntless'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('dauntless'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 3, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'dauntless'))).toEqual([['mistbender'], ['skybringer'], ['gustiwana', 'weaponmaster'], ['astral'], ['cultoffire'], ['spectre']]);
@@ -733,7 +713,7 @@ describe('dauntless', () => {
 describe('skybringer lineup', () => {
   test('1, 2, 3, 4, 4, 5 gold crossing Stargazer, Dauntless, Phasewarper, Hunter, Weapon Master and Fighter', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('skybringer'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('skybringer'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 4, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'skybringer'))).toEqual([['stargazer'], ['dauntless'], ['phasewarper'], ['hunter'], ['weaponmaster'], ['fighter']]);
@@ -743,7 +723,7 @@ describe('skybringer lineup', () => {
 describe('cult of fire lineup', () => {
   test('1, 2, 2, 3, 4, 5 gold crossing Weapon Master, Deadeye, Mage, Defender, Dauntless and Hunter', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('cultoffire'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('cultoffire'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 2, 3, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'cultoffire'))).toEqual([['weaponmaster'], ['deadeye'], ['mage'], ['defender'], ['dauntless'], ['hunter']]);
@@ -753,7 +733,7 @@ describe('cult of fire lineup', () => {
 describe('stargazer lineup', () => {
   test('1, 2, 3, 3, 4, 5 gold crossing Skybringer, Dragon Altar, Storyweaver, Astral (+Hunter) and Gustiwana', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('stargazer'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('stargazer'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 3, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'stargazer'))).toEqual([['skybringer'], ['dragonaltar'], ['astral', 'hunter'], ['storyweaver'], ['gustiwana'], ['mistbender']]);
@@ -763,7 +743,7 @@ describe('stargazer lineup', () => {
 describe('hunter lineup', () => {
   test('1, 2, 3, 3, 4, 5 gold crossing Dragon Altar, Astral (+Stargazer), Skybringer and Cult of Fire', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('hunter'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('hunter'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 3, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'hunter'))).toEqual([['dragonaltar'], ['necromancer'], ['astral', 'stargazer'], ['spectre'], ['skybringer'], ['cultoffire']]);
@@ -773,7 +753,7 @@ describe('hunter lineup', () => {
 describe('deadeye lineup', () => {
   test('2, 2, 3, 4, 4, 5 gold crossing Cult of Fire, Dragon Altar, Gustiwana, Astral and Mooneater', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('deadeye'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('deadeye'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([2, 2, 3, 4, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'deadeye'))).toEqual([['spectre'], ['cultoffire'], ['dragonaltar'], ['astral'], ['gustiwana'], ['mooneater']]);
@@ -783,7 +763,7 @@ describe('deadeye lineup', () => {
 describe('mage lineup', () => {
   test('1, 2, 3, 4, 4, 5 gold crossing Necromancer, Cult of Fire, Mooneater (+Phasewarper), Storyweaver and Astral', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('mage'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('mage'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 4, 4, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'mage'))).toEqual([['necromancer'], ['cultoffire'], ['mooneater', 'phasewarper'], ['spectre'], ['storyweaver'], ['astral']]);
@@ -794,7 +774,7 @@ describe('mage lineup', () => {
 describe('phasewarper lineup', () => {
   test('2, 3, 3, 5 gold crossing Necromancer, Skybringer, Mooneater (+Mage) and Gustiwana', () => {
     const units = Object.values(UNIT_BY_ID)
-      .filter((u) => u.shop !== false && u.traits.includes('phasewarper'))
+      .filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('phasewarper'))
       .sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([2, 3, 3, 5]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'phasewarper'))).toEqual([['necromancer'], ['skybringer'], ['mooneater', 'mage'], ['gustiwana']]);

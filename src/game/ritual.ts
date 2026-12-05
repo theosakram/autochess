@@ -1,4 +1,5 @@
 import { canClaimToBoard, gainUnit } from './actions';
+import { CELLS } from './mount';
 import { powersOf } from './commanders';
 import { bloodRoom, findCopies, mergeSize, pooledOf, slotsOf } from './merge';
 import { nextInt } from './rng';
@@ -13,7 +14,7 @@ export function syncRitual(state: GameState, p: Player): void {
   const ritual = powersOf(p).ritual;
   if (!ritual || p.ritual) return;
   const want = ritual.costs.flatMap((cost) => {
-    const defs = UNITS.filter((u) => u.tier === cost && u.shop !== false && !u.locked && !u.piece);
+    const defs = UNITS.filter((u) => u.tier === cost && u.id in state.pool && !u.locked && !u.piece);
     return defs.length ? [defs[nextInt(state, defs.length)].id] : [];
   });
   p.ritual = { want, offered: [], charges: 0 };
@@ -71,7 +72,7 @@ function slotsNeeded(p: Player, defId: string, copies: number): number {
   return need;
 }
 
-const freeSlots = (p: Player) => p.bench.filter((u) => !u).length + p.board.filter((u) => !u).length;
+const freeSlots = (p: Player) => p.bench.filter((u) => !u).length + p.board.slice(0, CELLS).filter((u) => !u).length;
 
 // Why the charge can't go on this unit now, or null.
 export function ritualCopyBlock(p: Player, unit: { defId: string }): string | null {

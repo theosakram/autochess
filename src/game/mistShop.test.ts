@@ -137,7 +137,7 @@ describe('Mist Shop', () => {
     p.orb = null;
     expect(equip(9003, orb.uid).ok).toBe(true);
     p.orbs = [12345];
-    const options = (await import('./orb')).orbOptions(12345, 'phove');
+    const options = (await import('./orb')).orbOptions(12345, 'phove', 7);
     expect(applyAction(state, p.id, { type: 'useOrb', unit: 9003, trait: options[0] })).toEqual({ ok: false, error: 'It already holds a faction or role orb' });
   });
 

@@ -11,6 +11,7 @@ export const mooneater: TraitDef = {
   id: 'mooneater',
   name: 'Mooneater',
   kind: 'faction',
+  seasons: [7, 8], // unchanged in season 8
   breakpoints: [2, 3],
   desc:
     'At battle start, each Mooneater stuns every enemy in its column ahead of it for {stun}, ' +

@@ -5,7 +5,7 @@ import type { Side } from '../game/grid';
 import { ITEMS } from '../game/items';
 import { TRAITS } from '../game/traits';
 import { UNIT_BY_ID } from '../game/units';
-import { portraitOf } from './portraits';
+import { portraitHtml } from './portraits';
 import { itemIcon } from './itemIcons';
 import { traitBadgeHtml } from './traitBadges';
 
@@ -78,7 +78,7 @@ export function meterHtml(m: Meter | null, tab: MeterTab = 'dealt'): string {
   if (!m) return `<aside class="meter"><h3>${title}</h3>${tabs}<p class="meter-empty">Fight to see who carried.</p></aside>`;
   const unitRow = (id: number, attack: number, skill: number): Row => {
     const f = m.fight.result.fighters[id];
-    return { key: `u${id}`, label: `<span data-emoji>${portraitOf(f.defId)}</span> ${UNIT_BY_ID[f.defId].name} ${'★'.repeat(f.star)}`, tier: UNIT_BY_ID[f.defId].tier, attack, skill, dead: m.dead.has(id) };
+    return { key: `u${id}`, label: `${portraitHtml(f.defId, 'tiny')} ${UNIT_BY_ID[f.defId].name} ${'★'.repeat(f.star)}`, tier: UNIT_BY_ID[f.defId].tier, attack, skill, dead: m.dead.has(id) };
   };
   let rows: Row[];
   if (tab === 'dealt') {

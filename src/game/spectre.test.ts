@@ -1,9 +1,10 @@
+import { unitInSeason } from './seasons';
 import { describe, expect, test } from 'bun:test';
 import { applyAction } from './actions';
 import { createGame, startRound } from './game';
 import { refreshShop } from './shop';
 import { syncPlayer } from './sync';
-import { SPECTRE, unitStats } from './traits';
+import { SPECTRE, TRAITS, unitStats } from './traits';
 import type { GameState, Player, Star } from './types';
 import { UNIT_BY_ID, UNITS } from './units';
 
@@ -64,7 +65,7 @@ describe('Boss Alpha merges four at a time', () => {
 
 describe('Spectre', () => {
   test('seven units at 1, 2, 3, 3, 4, 5, 7 gold; the 7-gold is Spectre only', () => {
-    const units = UNITS.filter((u) => u.shop !== false && u.traits.includes('spectre')).sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
+    const units = UNITS.filter((u) => u.shop !== false && unitInSeason(u, 7) && u.traits.includes('spectre')).sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
     expect(units.map((u) => u.tier)).toEqual([1, 2, 3, 3, 4, 5, 7]);
     expect(units.map((u) => u.traits.filter((t) => t !== 'spectre'))).toEqual([['scavenger'], ['deadeye'], ['fighter'], ['hunter'], ['mage'], ['dauntless'], []]);
   });
@@ -183,4 +184,13 @@ describe('Spectre', () => {
       for (const p of state.players) expect(p.shop).not.toContain('bossalpha');
     }
   });
+});
+
+test("a season 8 Spectre's two-star gift only draws season 8 Spectres; season 7's are unchanged", () => {
+  // Season 8's 1-gold Jawbreaker: a season 8 Spectre of the next cost up (2 gold: Si Yun Yin); never season 7's Ginger.
+  expect(TRAITS.spectre.onPromote!(1, UNIT_BY_ID.jawbreaker, 2)).toEqual({ gift: ['siyunyin8'] });
+  // Season 8's 2-gold Si Yun Yin: 3 gold, Mathilda or Hilman.
+  expect(TRAITS.spectre.onPromote!(2, UNIT_BY_ID.siyunyin8, 2)).toEqual({ gift: ['mathilda8', 'hilman8'] });
+  // Season 7's 1-gold Phove still conjures season 7's 2-gold Ginger.
+  expect(TRAITS.spectre.onPromote!(1, UNIT_BY_ID.phove, 2)).toEqual({ gift: ['ginger'] });
 });

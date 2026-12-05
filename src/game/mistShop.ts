@@ -1,4 +1,5 @@
 import { canClaimToBoard, gainUnit, type Result } from './actions';
+import { seasonOf } from './seasons';
 import { MIRROR } from './mirror';
 import { nextFloat, nextInt } from './rng';
 import { orbTraits } from './traits';
@@ -80,7 +81,7 @@ const orb = (kind: 'faction' | 'role', pick: boolean): MistWare => ({
   ...(pick && { choose: kind }),
   apply(state, p, choice) {
     // Random or chosen, only traits that reach 6.
-    const options = orbTraits(kind);
+    const options = orbTraits(seasonOf(state), kind);
     const trait = pick ? choice : options[nextInt(state, options.length)];
     if (!trait || !options.includes(trait)) return `Pick a ${kind}`;
     (p.mistOrbs ??= []).push({ uid: state.nextUid++, trait, holder: null });

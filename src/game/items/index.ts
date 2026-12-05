@@ -1,6 +1,10 @@
 import { blangkon } from './blangkon';
 import { jimat } from './jimat';
 import { keris } from './keris';
+import { skywrathSpear } from './skywrathSpear';
+import { hornOfProsperity } from './hornOfProsperity';
+import { direwolfsDevastator } from './direwolfsDevastator';
+import { supremeCrown } from './supremeCrown';
 import { offering } from './offering';
 import { oracle } from './oracle';
 import { aegis } from './aegis';
@@ -61,6 +65,10 @@ export { REVITALIZE } from './revitalize';
 export { BLANGKON } from './blangkon';
 export { JIMAT } from './jimat';
 export { KERIS } from './keris';
+export { SKYWRATH_SPEAR } from './skywrathSpear';
+export { HORN_OF_PROSPERITY } from './hornOfProsperity';
+export { DIREWOLFS_DEVASTATOR } from './direwolfsDevastator';
+export { SUPREME_CROWN } from './supremeCrown';
 export { OFFERING } from './offering';
 export { ORACLE } from './oracle';
 export { BERSERKER_FURY } from './berserkerFury';
@@ -84,7 +92,7 @@ export { WAR_AXE } from './warAxe';
 export { WINTER_CROWN } from './winterCrown';
 
 // Every base item in the game. A new item is a new module plus one entry here.
-const BASE_ITEMS: ItemDef[] = [keris, blangkon, jimat, offering, blackSash, redCloak, scythe, iceLongbow, essenceCore, greatDragonSpear, supremeBlade, plunderersClaw, warAxe, haasClaw, goldenStaff, bladeOfDespair, berserkerFury, demonHunterSword, seaHalberd, iceQueenWand, glowingWand, holyCrystal, divineGlaive, winterCrown, dominanceIce, antiqueCuirass, guardianHelmet, bladeArmor, thunderBelt, oracle, ancientWrath, spellbladeTalisman, purpleBuff, sheepStick, thiefTool, aegis, inspire, purify, retribution, revitalize];
+const BASE_ITEMS: ItemDef[] = [keris, blangkon, jimat, skywrathSpear, hornOfProsperity, direwolfsDevastator, supremeCrown, offering, blackSash, redCloak, scythe, iceLongbow, essenceCore, greatDragonSpear, supremeBlade, plunderersClaw, warAxe, haasClaw, goldenStaff, bladeOfDespair, berserkerFury, demonHunterSword, seaHalberd, iceQueenWand, glowingWand, holyCrystal, divineGlaive, winterCrown, dominanceIce, antiqueCuirass, guardianHelmet, bladeArmor, thunderBelt, oracle, ancientWrath, spellbladeTalisman, purpleBuff, sheepStick, thiefTool, aegis, inspire, purify, retribution, revitalize];
 
 // --- Enhanced items ---
 // An item with `enhanced` overrides has an enhanced version: the base with those changes, as an item of its own

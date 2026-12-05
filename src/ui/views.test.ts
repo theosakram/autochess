@@ -4,7 +4,7 @@ import { createGame } from '../game/game';
 import { powerCardName } from '../game/powerCards';
 import { orbOptions } from '../game/orb';
 import { auraGrants, fieldStats } from '../game/inventory';
-import { playerTraits } from '../game/traits';
+import { playerTraits, TRAITS } from '../game/traits';
 import { traitBadgeHtml } from './traitBadges';
 import { armoryHtml, shopDockHtml, bearerDetailHtml, galleryHtml, homeGalleryHtml, itemDetailHtml, graveHtml, orbChoiceHtml, playersHtml, poolHtml, roundTimerHtml, TERM_TABLES, termPopupHtml, traitsPanelHtml, unitDetailHtml, unitInfoHtml } from './views';
 import { COMMANDERS, TERMS } from '../game/commanders';
@@ -20,9 +20,9 @@ describe('orb choice popup', () => {
     const p = state.players[0];
     p.orbs.push(42);
     p.board[0] = { uid: 900, defId: 'angela', star: 1 };
-    const html = orbChoiceHtml(p, 900);
+    const html = orbChoiceHtml(p, 900, 7);
     expect(html).not.toContain('data-trait=');
-    for (const trait of orbOptions(42, 'angela')) expect(html).toContain(`data-action="useOrb" data-orb-trait="${trait}"`);
+    for (const trait of orbOptions(42, 'angela', 7)) expect(html).toContain(`data-action="useOrb" data-orb-trait="${trait}"`);
   });
 });
 
@@ -430,7 +430,8 @@ describe('commander glossary terms', () => {
   });
 
   test('every UI table belongs to a term, and every term renders', () => {
-    for (const id of Object.keys(TERM_TABLES)) expect(TERMS[id], id).toBeDefined();
+    // A table may belong to a synergy's term too (Titan's super mecha).
+    for (const id of Object.keys(TERM_TABLES)) expect(TERMS[id] ?? Object.values(TRAITS).find((t) => t.terms?.[id]), id).toBeDefined();
     for (const [id, t] of Object.entries(TERMS)) {
       const html = termPopupHtml(id);
       expect(html).toContain(t.title);
@@ -508,4 +509,21 @@ describe('Plane Wanderer choice', () => {
     p.rewardUnit = { necromancer: 'moscow' };
     expect(graveHtml(p)).not.toContain('openRewardPick');
   });
+});
+
+test("Titan's card links 'super mecha' to its popup: the rules and what each Titan lends, Balman's numbers in", () => {
+  const p = createGame(1, [{ id: 'p0', name: 'P0', isBot: false, commander: 'lukas' }]).players[0];
+  const gallery = homeGalleryHtml(p, 'synergies', 'blue', 8);
+  expect(gallery).toContain('data-action="openTerm" data-term="supermecha">super mecha</button>');
+  const pop = termPopupHtml('supermecha');
+  expect(pop).toContain('Super Mecha');
+  for (const name of ['Grok', 'Hellcat', 'Bruno', 'Pharah', 'Agus', 'Balman']) expect(pop).toContain(`<b>${name}</b>`);
+  expect(pop).toContain('below 15% HP');
+  expect(pop).toContain('180%');
+});
+
+test("Bruno's skill text shows the full 530/530/1000% (bonuses on top), not the extra", () => {
+  const html = unitInfoHtml('bruno', createGame(1, [{ id: 'p0', name: 'P0', isBot: false, commander: 'lukas' }]).players[0]);
+  expect(html).toContain('530%');
+  expect(html).not.toContain('430%');
 });

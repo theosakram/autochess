@@ -22,7 +22,7 @@ export function pickTier(state: GameState, level: number, p?: Player): number {
 // (Johnson) rolls with its tier as if it had a full pool that never runs out (Johnson's card adds copies): it's theirs alone.
 // `only`, when given, limits the draw to the units it accepts (Val's Scout).
 export function drawFromTier(state: GameState, tier: number, p?: Player, only?: (d: UnitDef) => boolean): string | null {
-  const defs = UNITS.filter((u) => (u.shopTier ?? u.tier) === tier && u.shop !== false && (!u.locked || !!p?.unlocked?.includes(u.id)) && (!only || only(u)));
+  const defs = UNITS.filter((u) => (u.shopTier ?? u.tier) === tier && u.id in state.pool && (!u.locked || !!p?.unlocked?.includes(u.id)) && (!only || only(u)));
   const johnnie = p?.johnnie?.defId && UNIT_BY_ID[p.johnnie.defId].tier === tier && (!only || only(UNIT_BY_ID[p.johnnie.defId])) ? p.johnnie.defId : null;
   const own = johnnie ? POOL_SIZE[tier] + (powersOf(p!).johnniePool ?? 0) : 0;
   const total = defs.reduce((n, d) => n + state.pool[d.id], 0) + own;

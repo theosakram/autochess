@@ -1,4 +1,5 @@
 import { bloodBless, grantBlood } from './blood';
+import { seasonOf } from './seasons';
 import { essenceIn, essenceOut } from './essence';
 import { pickJohnnie } from './johnnie';
 import { claimEnhance, setEnhance } from './freya';
@@ -26,6 +27,7 @@ import { addXp, boardCount, heroCapOf, isAlive, levelUpCost } from './player';
 import { drawUnit, refreshShop, shopPrice } from './shop';
 import { pickBox } from './box';
 import { TRAITS } from './traits';
+import { CELLS, freeCell, isMount, isRider, pairAt, riderCell, saddle } from './mount';
 import { nextInt } from './rng';
 import type { GameState, Loc, Player, Unit } from './types';
 import { UNIT_BY_ID, unitPrice } from './units';
@@ -44,6 +46,7 @@ export type Action =
   | { type: 'buy'; slot: number }
   | { type: 'sell'; from: Loc }
   | { type: 'move'; from: Loc; to: Loc }
+  | { type: 'dismount'; unit: number } // uid of either one in a rider + mount pair: the rider steps off (see mount.ts)
   | { type: 'equip'; item: number; unit: number } // uids
   | { type: 'unequip'; item: number }
   | { type: 'useOrb'; unit: number; trait: string } // unit uid
@@ -95,7 +98,7 @@ export function canClaim(p: Player, defId: string): boolean {
 
 // As canClaim, but an empty board cell will do too (gainUnit with `board`).
 export function canClaimToBoard(p: Player, defId: string): boolean {
-  return canClaim(p, defId) || p.board.some((u, i) => !u && !pieceBlock(p, defId, { area: 'board', index: i }));
+  return canClaim(p, defId) || p.board.some((u, i) => !u && i < CELLS && !pieceBlock(p, defId, { area: 'board', index: i }));
 }
 
 // Pas de Deux, Reinforcement Plus: a 2★ copy of `defId` to the bench, else to an empty board cell (past the level limit if need
@@ -110,7 +113,7 @@ export function giveTwoStar(state: GameState, p: Player, defId: string, have = 0
 // new unit (e.g. a hero card's buff). False, and nothing taken, if no room.
 export function giveStarred(state: GameState, p: Player, defId: string, star: 2 | 3, have = 0, extra: Partial<Unit> = {}, fromPool = true): boolean {
   const bench = p.bench.indexOf(null);
-  const cell = bench < 0 ? p.board.indexOf(null) : -1;
+  const cell = bench < 0 ? freeCell(p.board) : -1;
   if (bench < 0 && cell < 0) return false;
   const want = mergeSize(defId) ** (star - 1);
   const took = fromPool ? Math.min(want - have, state.pool[defId] ?? 0) : 0;
@@ -147,7 +150,8 @@ export function makeBenchRoom(state: GameState, p: Player): number {
 export function trimBoard(state: GameState, p: Player): void {
   while (boardCount(p) > heroCapOf(p)) {
     const cabled = markedUid(p, 'cable'); // Fanny's: takes no slot, so moving it frees none
-    const cells = p.board.flatMap((u, i) => (u && !UNIT_BY_ID[u.defId].freeSlot && !UNIT_BY_ID[u.defId].piece && u.uid !== cabled ? [i] : []));
+    // A ridden mount never goes alone (its rider is picked instead).
+    const cells = p.board.flatMap((u, i) => (u && riderCell(p.board, i) < 0 && !UNIT_BY_ID[u.defId].freeSlot && !UNIT_BY_ID[u.defId].piece && u.uid !== cabled ? [i] : []));
     const weight = (i: number) => p.board[i]!.star * 100 + unitPrice(p.board[i]!.defId);
     const low = Math.min(...cells.map(weight));
     const weakest = cells.filter((i) => weight(i) === low);
@@ -170,7 +174,7 @@ export function claimShopSlot(state: GameState, p: Player, slot: number, board =
 
 // An empty board cell a unit may stand on (any row), picked at random, or -1.
 export function freeBoardCell(state: GameState, p: Player, defId: string): number {
-  const cells = p.board.flatMap((u, i) => (!u && !pieceBlock(p, defId, { area: 'board', index: i }) ? [i] : []));
+  const cells = p.board.flatMap((u, i) => (!u && i < CELLS && !pieceBlock(p, defId, { area: 'board', index: i }) ? [i] : []));
   return cells.length ? cells[nextInt(state, cells.length)] : -1;
 }
 
@@ -274,7 +278,9 @@ function perform(state: GameState, p: Player, action: Action): Result {
       const unit = slots[action.from.index];
       if (!unit) return fail('No unit there');
       if (UNIT_BY_ID[unit.defId].piece || UNIT_BY_ID[unit.defId].turret) return fail(`The ${UNIT_BY_ID[unit.defId].name} can't be sold`);
-      sellAt(state, p, slots, action.from.index);
+      // A rider + mount pair sells as one: both go.
+      const pair = action.from.area === 'board' ? pairAt(p.board, action.from.index) : null;
+      for (const cell of pair ?? [action.from.index]) sellAt(state, p, slots, cell);
       return OK;
     }
 
@@ -285,6 +291,17 @@ function perform(state: GameState, p: Player, action: Action): Result {
       if (!src || !dst) return fail('Bad location');
       const unit = src[from.index];
       if (!unit) return fail('No unit there');
+      if (from.area === 'board' && from.index >= CELLS) return fail('Step off first');
+      if (to.area === 'board' && to.index >= CELLS) return fail('Bad location');
+      // Dragging the pair (its mount's cell) moves both.
+      if (from.area === 'board' && riderCell(p.board, from.index) >= 0) return movePair(p, from.index, to);
+      // A rider dropped on a free mount climbs into its saddle.
+      if (to.area === 'board' && isRider(unit) && isMount(dst[to.index]) && !p.board[saddle(to.index)]) {
+        src[from.index] = null;
+        p.board[saddle(to.index)] = unit;
+        return OK;
+      }
+      if (to.area === 'board' && riderCell(p.board, to.index) >= 0) return fail('That spot holds a rider and its mount');
       const other = dst[to.index];
       // Commander pieces only go where they may stand, even when swapped.
       const blocked = pieceBlock(p, unit.defId, to) ?? (other ? pieceBlock(p, other.defId, from) : null);
@@ -302,6 +319,9 @@ function perform(state: GameState, p: Player, action: Action): Result {
       return OK;
     }
 
+    case 'dismount':
+      return dismount(p, action.unit);
+
     case 'equip': {
       const item = p.items.find((i) => i.uid === action.item);
       if (!item) return fail('No such item');
@@ -318,7 +338,7 @@ function perform(state: GameState, p: Player, action: Action): Result {
       const unit = [...p.board, ...p.bench].find((u) => u?.uid === action.unit);
       if (!unit) return fail('No such unit');
       if (UNIT_BY_ID[unit.defId].piece) return fail(`The ${UNIT_BY_ID[unit.defId].name} can't take an orb`);
-      if (!orbOptions(p.orbs[0], unit.defId).includes(action.trait)) return fail('That trait is not on offer');
+      if (!orbOptions(p.orbs[0], unit.defId, seasonOf(state)).includes(action.trait)) return fail('That trait is not on offer');
       // A unit type holding a Mist orb (on any of its copies) can't take the Magic Orb.
       const copies = new Set([...p.board, ...p.bench].flatMap((u) => (u && u.defId === unit.defId ? [u.uid] : [])));
       if (p.mistOrbs?.some((o) => o.holder !== null && copies.has(o.holder))) return fail('It already holds a faction or role orb');
@@ -451,9 +471,39 @@ function perform(state: GameState, p: Player, action: Action): Result {
   }
 }
 
-// Upgrade cards are free: they raise the matching owned item one tier, up to the shop's cap. A hero takes
-// the card's slot, so the shop doesn't come up a slot short.
-// Buys shop slot `slot`: a hero (or an item card's upgrade, which doesn't count as buying for Aurora).
+// Moves a pair (its mount on `cell`): on the board, to a free cell (both stay on one tile); to the bench, the mount
+// to the slot and the rider to another free one. No swaps.
+function movePair(p: Player, cell: number, to: Loc): Result {
+  const [mount, rider] = [p.board[cell]!, p.board[saddle(cell)]!];
+  if (to.area === 'bench') {
+    const other = p.bench.findIndex((u, i) => !u && i !== to.index);
+    if (p.bench[to.index] || other < 0) return fail('No bench room for both');
+    p.bench[to.index] = mount;
+    p.bench[other] = rider;
+  } else {
+    if (to.index === cell) return OK;
+    if (p.board[to.index]) return fail('Not enough room for the pair');
+    p.board[to.index] = mount;
+    p.board[saddle(to.index)] = rider;
+  }
+  p.board[cell] = p.board[saddle(cell)] = null;
+  return OK;
+}
+
+// The rider of a pair steps off: to the bench, else a free board cell.
+function dismount(p: Player, uid: number): Result {
+  const i = p.board.findIndex((u) => u?.uid === uid);
+  const pair = i >= 0 ? pairAt(p.board, i) : null;
+  if (!pair) return fail('Not riding');
+  const bench = p.bench.indexOf(null);
+  const cell = bench < 0 ? freeCell(p.board) : -1;
+  if (bench < 0 && cell < 0) return fail('No room to step off');
+  if (bench >= 0) p.bench[bench] = p.board[pair[1]];
+  else p.board[cell] = p.board[pair[1]];
+  p.board[pair[1]] = null;
+  return OK;
+}
+
 function buyAt(state: GameState, p: Player, slot: number): Result {
   if (!Number.isInteger(slot) || slot < 0 || slot >= SHOP_SIZE) return fail('Bad shop slot');
   const defId = p.shop[slot];
@@ -468,7 +518,7 @@ function buyAt(state: GameState, p: Player, slot: number): Result {
   };
   // Fast Promotion: it comes 2★ (bench, else the board).
   if (p.promoteNext) {
-    if (!p.bench.includes(null) && !p.board.includes(null)) return fail('No room');
+    if (!p.bench.includes(null) && freeCell(p.board) < 0) return fail('No room');
     useFreeBuy();
     p.gold -= cost;
     p.shop[slot] = null;

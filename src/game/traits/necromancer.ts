@@ -11,7 +11,7 @@ export const NECROMANCER = {
   hp: 0.0003, // max hp per soul, Necromancers only
   // The Plane Wanderers: `choices` of them are offered when the grave first appears; the one picked stays theirs.
   choices: 3,
-  wanderers: ['gatotkaca', 'moscow', 'amon', 'cyborg', 'novaria', 'kenarok', 'roro', 'gadjahmada'],
+  wanderers: ['gatotkaca', 'moscow', 'amon', 'cyborg', 'novaria', 'kenarok', 'roro', 'gadjahmada', 'gadjahmada8'], // gadjahmada8: season 8's
   // The Plane Wanderer at 100 / 350 / 999 souls, with gold, equipment and an orb in between.
   rewards: [
     { at: 100, star: 1 },
@@ -27,6 +27,7 @@ export const necromancer: TraitDef = {
   id: 'necromancer',
   name: 'Necromancer',
   kind: 'faction',
+  seasons: [7, 8], // season 8: Johnson replaces Tig
   breakpoints: [2, 4, 6, 10],
   // Short: the grave's reward milestones are listed under the description (see stacks.rewards).
   desc:

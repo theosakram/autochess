@@ -26,25 +26,30 @@ import {
   TEAMS_KEY,
 } from './teamBuilder';
 import { layoutMasonry } from './masonry';
-import { DIFFICULTIES, homeGalleryHtml, homeHtml, type HomeTab, itemInfoHtml, pickLevel, traitDetailHtml, unitInfoHtml } from './views';
+import { CURRENT_SEASON, type Season, SEASONS } from '../game/seasons';
+import { DIFFICULTIES, homeGalleryHtml, homeHtml, type HomeTab, itemInfoHtml, pickLevel, termPopupHtml, traitDetailHtml, unitInfoHtml } from './views';
 
 // The screen before a game: Play, browse the gallery (heroes, commanders, items, synergies), or try out
-// lineups in the Team Builder. Resolves with the bot difficulty once Play is clicked; by then its listeners
-// are gone and `root` is empty. The difficulty picked and the saved teams are remembered.
+// lineups in the Team Builder. Resolves with the bot difficulty and the match's season once Play is clicked; by then
+// its listeners are gone and `root` is empty. The difficulty, season and saved teams are remembered.
 const DIFFICULTY_KEY = 'autochess.difficulty';
+const SEASON_KEY = 'autochess.season';
 const DRAFT_KEY = 'autochess.builderDraft'; // the board being built, kept on every change
 
-export function showHome(root: HTMLElement): Promise<BotLevel> {
+export function showHome(root: HTMLElement): Promise<{ botLevel: BotLevel; season: Season }> {
   const saved = localStorage.getItem(DIFFICULTY_KEY);
+  let matchSeason: Season = SEASONS.find((s) => String(s) === localStorage.getItem(SEASON_KEY)) ?? CURRENT_SEASON;
   let difficulty: BotLevel = DIFFICULTIES.find((d) => d.id === saved)?.id ?? 'normal';
   // Trait cards and unit popups read a player; this one owns nothing (in the builder: the board being built).
   const blank: Player = { ...createGame(0, [{ id: 'viewer', name: '', isBot: false }]).players[0], bench: [], board: [] };
   let view: 'home' | 'gallery' | 'builder' = 'home';
   let tab: HomeTab = 'heroes';
   let cardTier: PowerTier = 'blue'; // the Cards tab's tier pill
+  let season: Season = matchSeason; // the season pill (Heroes, Synergies, Crossovers)
   let openUnit: string | null = null;
   let openTrait: string | null = null;
   let openItem: string | null = null; // item type whose info popup is open (from a trait card's item chips)
+  let openTerm: string | null = null; // a glossary term's popup (the underlined links in synergy texts)
   const builder: BuilderView = { board: emptyBoard(), tab: 'heroes', filter: NO_FILTER, filterOpen: false, teams: parseTeams(localStorage.getItem(TEAMS_KEY)), name: '', selected: '', message: '' };
   const storeTeams = () => localStorage.setItem(TEAMS_KEY, JSON.stringify(builder.teams));
   // The draft: the board, name and selected save, restored on the next visit (checked like a saved team).
@@ -71,12 +76,13 @@ export function showHome(root: HTMLElement): Promise<BotLevel> {
     const viewer = view === 'builder' ? builderPlayer(blank, builder.board) : blank;
     if (view === 'builder') storeDraft(); // every builder change renders, so the draft is always current
     root.innerHTML =
-      iconize((view === 'home' ? homeHtml(difficulty)
+      iconize((view === 'home' ? homeHtml(difficulty, matchSeason)
       : view === 'builder' ? teamBuilderHtml(builder, viewer)
-      : homeGalleryHtml(viewer, tab, cardTier)) +
-      (openTrait ? traitDetailHtml(openTrait, viewer, {}, false) : '') +
+      : homeGalleryHtml(viewer, tab, cardTier, season)) +
+      (openTrait ? traitDetailHtml(openTrait, viewer, {}, false, season) : '') +
       (openUnit ? unitInfoHtml(openUnit, viewer) : '') +
-      (openItem ? itemInfoHtml(openItem) : ''));
+      (openItem ? itemInfoHtml(openItem) : '') +
+      (openTerm ? termPopupHtml(openTerm) : ''));
     layoutMasonry(root);
     for (const el of root.querySelectorAll<HTMLElement>('[data-keep-scroll]')) el.scrollTop = scrolls.get(el.dataset.keepScroll!) ?? 0;
   }
@@ -127,7 +133,12 @@ export function showHome(root: HTMLElement): Promise<BotLevel> {
       if (a === 'play') {
         listeners.abort();
         root.innerHTML = '';
-        return resolve(difficulty);
+        return resolve({ botLevel: difficulty, season: matchSeason });
+      }
+      if (a === 'matchSeason') {
+        matchSeason = Number(btn.dataset.season) as Season;
+        localStorage.setItem(SEASON_KEY, String(matchSeason));
+        return render();
       }
       if (a === 'difficulty') {
         difficulty = btn.dataset.level as BotLevel;
@@ -170,9 +181,12 @@ export function showHome(root: HTMLElement): Promise<BotLevel> {
       } else if (a === 'home') view = 'home';
       else if (a === 'homeTab') tab = btn.dataset.tab as HomeTab;
       else if (a === 'cardTier') cardTier = btn.dataset.tier as PowerTier;
+      else if (a === 'season') season = Number(btn.dataset.season) as Season;
       else if (a === 'closeUnitInfo') openUnit = null;
       else if (a === 'closeTrait') openTrait = null;
       else if (a === 'closeItemInfo') openItem = null;
+      else if (a === 'openTerm') openTerm = btn.dataset.term ?? null;
+      else if (a === 'closeTerm') openTerm = null;
       else return;
       render();
     });

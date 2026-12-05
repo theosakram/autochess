@@ -1,3 +1,4 @@
+import type { Season } from './seasons';
 export type Tier = 1 | 2 | 3 | 4 | 5 | 7; // 7: the one 7-gold unit
 export type Star = 1 | 2 | 3;
 
@@ -6,6 +7,7 @@ export interface UnitDef {
   name: string;
   tier: Tier; // also the gold cost
   traits: string[]; // trait ids, see traits.ts
+  seasons?: Season[]; // the seasons it's in (default: season 7, see seasons.ts)
   // 1★ combat stats; higher stars scale hp, atk and ap by STAR_MULT.
   hp: number;
   atk: number; // physical attack: physical basic attacks, "attack"-scaled effects
@@ -32,7 +34,10 @@ export interface UnitDef {
   monster?: true; // only fights in monster rounds (see monsters.ts): never owned, shown or sold
   // Gets this trait's member bonuses without being a member or counting toward it (like an item bearer).
   honorary?: { trait: string };
+  lockedSpeed?: true; // its attack speed never changes: changes go to magic attack instead (see Stats.speedLock)
+  markKind?: string; // Fairy Tail: the kind of mark its attacks put (e.g. 'wind'); default: the trait's own
   attackType?: 'physical' | 'magic'; // damage type of basic attacks; physical if unset
+  ride?: 'rider' | 'mount'; // Frost Rider: a rider dropped on the cell right of a mount rides it (see mount.ts)
   rooted?: true; // never walks in a fight, and enemy skills can't move it (Turret)
   turret?: true; // Turret of Guardians: one def per faction + role pair (see TURRETS)
   // Hand-set hp, atk and ap per star (index 0 = 1★), instead of scaling the 1★ stats by STAR_MULT.
@@ -108,6 +113,7 @@ export interface Player {
   items: Item[];
   orbs: number[]; // unused Magic Orbs (each one's seed)
   orb: Orb | null; // the one in use
+  grants?: Orb[]; // the match's random trait members (GameState.grants), counted like orbs on their hero type
   commander: string | null; // commander id, picked at the start of the game (see commanders/)
   commanderCard?: string | null; // the commander card picked (a commander id)
   cardOffer?: string[]; // commander cards on offer, waiting for a pick
@@ -193,7 +199,10 @@ export interface GameState {
   pool: Record<string, number>;
   players: Player[];
   chosen: Record<string, string>; // trait id -> unit def id it picked for the whole game, same for everyone
-  powerTiers?: PowerTier[]; // the power card tier on each POWER_CARD_ROUNDS round, rolled once per match
+  grants?: Orb[]; // hero types a trait's randomMembers made members this match, same for everyone
+  season?: Season; // the season the match is played in (default CURRENT_SEASON): only its heroes are in the pool
+  wheel?: WheelRule; // the match's power card rule, from the wheel (see WHEEL_RULES)
+  powerTiers?: (PowerTier | null)[]; // the power card tier on each of the match's power card rounds (powerRoundsOf), rolled once per match; null: no power card that round
   powerDecks?: Record<string, string[]>; // each power card round's shuffled cards per tier ("round:tier"), the same for every player
   box?: Box; // the Box round under way (see box.ts), between a stage's last fight and the next round
 }
@@ -210,6 +219,7 @@ export interface Box {
 }
 
 export type PowerTier = 'blue' | 'purple' | 'gold';
+export type WheelRule = 'gold' | 'economic' | 'commander' | 'blessing1' | 'blessing2' | 'hero' | 'early';
 
 // A power card round's deal for one player: its tier, the round (whose shared deck it draws from) and, when
 // Zhu Yong raised it, the round's own tier.

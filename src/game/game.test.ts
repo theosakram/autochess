@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { formation } from './formation';
 import { applyAction, trimBoard, type Action } from './actions';
-import { BASE_REWARD, BENCH_SIZE, BOARD_COLS, BOARD_ROWS, FREE_UNITS, MAX_LEVEL, POOL_SIZE, REROLL_COST, SHOP_ODDS, START_LEVEL } from './config';
+import { BASE_REWARD, BENCH_SIZE, COMMANDER_CARD_ROUND, EARLY_POWER_ROUNDS, HERO_GIFT_COSTS, POWER_CARD_ROUNDS, BOARD_COLS, BOARD_ROWS, FREE_UNITS, MAX_LEVEL, POOL_SIZE, REROLL_COST, SHOP_ODDS, START_LEVEL } from './config';
 import { boardCount, heroCapOf, interest, levelUpCost, roundIncome } from './player';
 import { runBot } from './bot';
-import { createGame, resolveCombat, rollPowerTiers, startRound } from './game';
+import { ECONOMIC_CARDS, POWER_CARDS } from './powerCards';
+import { createGame, resolveCombat, rollPowerTiers, rollWheel, startRound } from './game';
 import { copiesOf } from './merge';
 import { DRAGON_ALTAR, SCAVENGER } from './traits';
 import { nextInt } from './rng';
@@ -12,6 +13,7 @@ import { isItemCard } from './items';
 import { returnShop } from './shop';
 import type { GameState } from './types';
 import { UNIT_BY_ID, UNITS } from './units';
+import { CURRENT_SEASON, unitInSeason } from './seasons';
 
 const SEEDS = [
   { id: 'you', name: 'You', isBot: false },
@@ -56,7 +58,7 @@ function totalCopies(state: GameState): number {
 }
 
 // Units that are only handed out (shop: false) have no pool.
-const POOL_TOTAL = UNITS.filter((u) => u.shop !== false).reduce((n, u) => n + POOL_SIZE[u.tier], 0);
+const POOL_TOTAL = UNITS.filter((u) => u.shop !== false && unitInSeason(u, CURRENT_SEASON)).reduce((n, u) => n + POOL_SIZE[u.tier], 0);
 
 describe('game setup', () => {
   test('same seed gives same game', () => {
@@ -469,16 +471,85 @@ describe('formation', () => {
 });
 
 describe('power card tiers', () => {
-  test('two per match, same seed same tiers, each tier about a third on either roll', () => {
+  test('commander wheel: two rolled rounds after I-2, same seed same tiers, each tier about a third on either roll', () => {
     const n = 3000;
     const count = [{}, {}] as Record<string, number>[];
     for (let seed = 0; seed < n; seed++) {
-      const t = rollPowerTiers(seed * 7919);
-      expect(t).toHaveLength(2);
-      expect(rollPowerTiers(seed * 7919)).toEqual(t);
-      t.forEach((tier, i) => (count[i][tier] = (count[i][tier] ?? 0) + 1));
+      const t = rollPowerTiers(seed * 7919, 'commander');
+      expect(t).toHaveLength(3);
+      expect(rollPowerTiers(seed * 7919, 'commander')).toEqual(t);
+      t.slice(1).forEach((tier, i) => (count[i][tier!] = (count[i][tier!] ?? 0) + 1));
     }
     for (const c of count) for (const tier of ['blue', 'purple', 'gold']) expect(Math.abs(c[tier] / n - 1 / 3)).toBeLessThan(0.04);
+  });
+
+  test('the wheel: hero gives a 3-5 gold hero on each power card pick; early deals on I-2, I-3, I-4', () => {
+    const seats = [0, 1].map((i) => ({ id: `p${i}`, name: `P${i}`, isBot: false, commander: 'lukas' }));
+    const hero = createGame(3, seats, 'hero');
+    while (hero.round < COMMANDER_CARD_ROUND) {
+      resolveCombat(hero);
+      startRound(hero);
+    }
+    const p = hero.players[0];
+    const before = [...p.bench, ...p.board].filter((u) => u !== null).map((u) => u.uid);
+    expect(applyAction(hero, p.id, { type: 'pickPower', card: p.powerOffer!.cards[0] }).ok).toBe(true);
+    const fresh = [...p.bench, ...p.board].filter((u) => u !== null && !before.includes(u.uid));
+    expect(fresh).toHaveLength(1);
+    expect(HERO_GIFT_COSTS).toContain(UNIT_BY_ID[fresh[0]!.defId].tier);
+
+    const early = createGame(3, seats, 'early');
+    expect(early.powerTiers).toHaveLength(3);
+    const q = early.players[0];
+    for (const round of EARLY_POWER_ROUNDS) {
+      while (early.round < round) {
+        resolveCombat(early);
+        startRound(early);
+      }
+      expect(q.cardOffer).toBeUndefined();
+      expect(applyAction(early, q.id, { type: 'pickPower', card: q.powerOffer!.cards[0] }).ok).toBe(true);
+    }
+    expect(q.powerCards).toHaveLength(3);
+  });
+
+  test('the wheel: gold makes every round gold; commander turns I-2 into the commander card pick', () => {
+    expect(rollPowerTiers(5, 'gold')).toEqual(['gold', 'gold', 'gold']);
+    expect(rollPowerTiers(5, 'economic')).toEqual(['gold', 'gold', 'gold']);
+    expect(rollPowerTiers(5, 'commander')[0]).toBeNull();
+    const rules = new Set(Array.from({ length: 100 }, (_, s) => rollWheel(s * 7919)));
+    expect([...rules].sort()).toEqual(['blessing1', 'blessing2', 'commander', 'early', 'economic', 'gold', 'hero']);
+    const seats = [0, 1].map((i) => ({ id: `p${i}`, name: `P${i}`, isBot: false, commander: 'lukas' }));
+    for (const wheel of ['gold', 'commander'] as const) {
+      const state = createGame(3, seats, wheel);
+      while (state.round < COMMANDER_CARD_ROUND) {
+        resolveCombat(state);
+        startRound(state);
+      }
+      const [p] = state.players;
+      expect(!!p.cardOffer).toBe(wheel === 'commander');
+      expect(p.powerOffer?.tier).toBe(wheel === 'gold' ? 'gold' : undefined);
+    }
+    for (let seed = 0; seed < 20; seed++) for (const [wheel, k] of [['blessing1', 0], ['blessing2', 1]] as const) {
+      const bless = createGame(seed, seats, wheel);
+      expect(['purple', 'gold']).toContain(bless.powerTiers![k]!);
+      while (bless.round < POWER_CARD_ROUNDS[k]) {
+        resolveCombat(bless);
+        startRound(bless);
+      }
+      const p = bless.players[0];
+      if (k) applyAction(bless, p.id, { type: 'pickPower', card: p.powerOffer!.cards[0] }); // I-2's, unrestricted
+      expect(p.cardOffer).toBeUndefined();
+      expect(p.powerOffer!.cards.length).toBeGreaterThan(0);
+      expect(p.powerOffer!.cards.every((id) => POWER_CARDS[id].badge?.[p.powerOffer!.tier])).toBe(true);
+    }
+    const eco = createGame(3, seats, 'economic');
+    while (eco.round < COMMANDER_CARD_ROUND) {
+      resolveCombat(eco);
+      startRound(eco);
+    }
+    const offer = eco.players[0].powerOffer!;
+    expect(offer.tier).toBe('gold');
+    expect(offer.cards.length).toBeGreaterThan(0);
+    expect(offer.cards.every((id) => ECONOMIC_CARDS.includes(id))).toBe(true);
   });
 });
 

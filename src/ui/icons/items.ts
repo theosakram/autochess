@@ -412,6 +412,40 @@ export const ITEM_SVGS: Record<string, string> = {
       `<path d="${tilt('M28 59 L32 56 L36 59 L32 62 Z')}" fill="#e3b341"/>` +
       `<path d="M51 5l1.5 4.5L57 11l-4.5 1.5L51 17l-1.5-4.5L45 11l4.5-1.5z" fill="#fff3c4"/>`,
   ),
+  // Dawnbreaker's items. Skywrath Spear: a long spear with a silver leaf head, a gold collar and a lightning bolt beside it.
+  skywrathspear: svg(
+    `<path d="${tilt('M30.5 20 L33.5 20 L33.5 62 L30.5 62 Z')}" fill="#6a4a2a"/>` +
+      `<path d="${tilt('M32 1 C37 7 37.5 14 34.5 20 L29.5 20 C26.5 14 27 7 32 1 Z')}" fill="#e4ecf6"/>` +
+      `<path d="${tilt('M32 2 L32 19')}" fill="none" stroke="#9fb0c8" stroke-width="1.4"/>` +
+      `<path d="${tilt('M27 20 L37 20 L36 24 L28 24 Z')}" fill="#e3b341"/>` +
+      `<path d="M10 4 L19 4 L14 13 L20 13 L7 30 L11 17 L5 17 Z" fill="#ffe14d"/>`,
+  ),
+  // Horn of Prosperity: a golden horn of plenty, wheat ears spilling from its mouth.
+  hornofprosperity: svg(
+    `<path d="M6 54 C10 40 22 28 40 24 L50 36 C36 40 24 46 14 58 C11 59 7 58 6 54 Z" fill="#e3b341"/>` +
+      `<path d="M14 49 C20 41 28 35 37 31 M10 53 C11 54 12 55 13 55" fill="none" stroke="#a8761a" stroke-width="2"/>` +
+      `<path d="M38 22 C42 18 50 19 54 25 C57 30 55 36 50 37 L40 24 Z" fill="#b8243a"/>` +
+      `<path d="M44 24 L42.8 16.1 M48 26 L50.7 18.5 M51 30 L58.5 27.3" fill="none" stroke="#c99a10" stroke-width="2.5"/>` +
+      `<circle cx="40.4" cy="15.4" r="2.1" fill="#ffd23f"/><circle cx="44.9" cy="14.8" r="2.1" fill="#ffd23f"/><circle cx="39.9" cy="12.1" r="2.1" fill="#ffd23f"/><circle cx="44.4" cy="11.4" r="2.1" fill="#ffd23f"/><circle cx="39.4" cy="8.7" r="2.1" fill="#ffd23f"/><circle cx="43.9" cy="8.0" r="2.1" fill="#ffd23f"/><circle cx="38.9" cy="5.4" r="2.1" fill="#ffd23f"/><circle cx="43.4" cy="4.7" r="2.1" fill="#ffd23f"/><circle cx="40.6" cy="1.3" r="2" fill="#ffd23f"/><circle cx="48.9" cy="16.8" r="2.1" fill="#ffd23f"/><circle cx="53.2" cy="18.3" r="2.1" fill="#ffd23f"/><circle cx="50.1" cy="13.6" r="2.1" fill="#ffd23f"/><circle cx="54.4" cy="15.1" r="2.1" fill="#ffd23f"/><circle cx="51.3" cy="10.4" r="2.1" fill="#ffd23f"/><circle cx="55.6" cy="11.9" r="2.1" fill="#ffd23f"/><circle cx="52.4" cy="7.2" r="2.1" fill="#ffd23f"/><circle cx="56.7" cy="8.8" r="2.1" fill="#ffd23f"/><circle cx="55.9" cy="4.4" r="2" fill="#ffd23f"/><circle cx="58.7" cy="24.8" r="2.1" fill="#ffd23f"/><circle cx="60.2" cy="29.1" r="2.1" fill="#ffd23f"/><circle cx="61.9" cy="23.6" r="2.1" fill="#ffd23f"/><circle cx="63.4" cy="27.9" r="2.1" fill="#ffd23f"/><circle cx="65.1" cy="22.4" r="2.1" fill="#ffd23f"/><circle cx="66.6" cy="26.7" r="2.1" fill="#ffd23f"/><circle cx="68.2" cy="21.3" r="2.1" fill="#ffd23f"/><circle cx="69.8" cy="25.6" r="2.1" fill="#ffd23f"/><circle cx="72.6" cy="22.1" r="2" fill="#ffd23f"/>`,
+  ),
+  // Direwolf's Devastator: a heavy cleaver, its back edge cut into wolf fangs, a grey wolf-pelt grip.
+  direwolfsdevastator: svg(
+    `<path d="${tilt('M24 4 L40 4 L42 10 L38 14 L42 18 L38 22 L42 26 L38 30 L42 34 L40 42 L24 42 C22 30 22 16 24 4 Z')}" fill="#c9ced8"/>` +
+      `<path d="${tilt('M27 6 C25.5 17 25.5 29 27 40')}" fill="none" stroke="#8e96a6" stroke-width="1.6"/>` +
+      `<path d="${tilt('M18 42 L46 42 L44 47 L20 47 Z')}" fill="#3a4652"/>` +
+      `<circle ${at(32, 44.5)} r="3" fill="#e0394c"/>` +
+      `<path d="${tilt('M29 47 L35 47 L35 58 L29 58 Z')}" fill="#7a7f8c"/>` +
+      `<path d="${tilt('M27 58 L37 58 L35 62 L29 62 Z')}" fill="#3a4652"/>`,
+  ),
+  // Supreme Crown (Dawnbreaker 10): a tall gold crown, five points tipped with pearls, a red jewel and a sunburst over it.
+  supremecrown: svg(
+    `<path d="M32 2 L34.5 8 L41 8 L36 12 L38 18 L32 14.5 L26 18 L28 12 L23 8 L29.5 8 Z" fill="#fff3c4"/>` +
+      `<path d="M8 24 L20 36 L26 20 L32 34 L38 20 L44 36 L56 24 L52 52 L12 52 Z" fill="#ffd23f"/>` +
+      `<path d="M12 52 L52 52 L51 60 L13 60 Z" fill="#e0a020"/>` +
+      `<circle cx="8" cy="23" r="3.5" fill="#ffffff"/><circle cx="26" cy="19" r="3.5" fill="#ffffff"/><circle cx="38" cy="19" r="3.5" fill="#ffffff"/><circle cx="56" cy="23" r="3.5" fill="#ffffff"/>` +
+      `<path d="M32 38 L37 45 L32 52 L27 45 Z" fill="#e0394c"/>` +
+      `<circle cx="18" cy="46" r="3" fill="#3cb8ff"/><circle cx="46" cy="46" r="3" fill="#3cb8ff"/>`,
+  ),
   // Gustiwana's items. Keris: the wavy Javanese dagger, its blade snaking to the point, a flared base (ganja),
   // a gold ring and a curved teak hilt.
   keris: svg(

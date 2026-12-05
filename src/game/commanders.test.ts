@@ -1,3 +1,4 @@
+import { unitInSeason } from './seasons';
 import { nextFloat } from './rng';
 import { altarStatus } from './altar';
 import { describe, expect, test } from 'bun:test';
@@ -839,7 +840,7 @@ describe('Dyroth', () => {
     const { state, p } = dyrothGame();
     const def = UNITS.find((u) => u.tier === 4 && u.traits.includes('gustiwana') && u.traits.includes('deadeye'));
     // Any 4-gold hero with a faction and a role works the same; prefer the example if the roster has it.
-    const hero = def ?? UNITS.find((u) => u.tier === 4 && u.shop !== false && u.traits.some((t) => TRAITS[t].kind === 'faction') && u.traits.some((t) => TRAITS[t].kind === 'role'))!;
+    const hero = def ?? UNITS.find((u) => u.tier === 4 && u.shop !== false && unitInSeason(u, 7) && u.traits.some((t) => TRAITS[t].kind === 'faction') && u.traits.some((t) => TRAITS[t].kind === 'role'))!;
     p.bench[0] = { uid: 700, defId: hero.id, star: 1 };
     state.round = 2;
     expect(applyAction(state, p.id, { type: 'offer', altar: 'altar', unit: 700 }).ok).toBe(false); // not yet
@@ -1909,7 +1910,7 @@ describe('Pacquiao', () => {
     p.bench.fill(null);
     return { state, p };
   }
-  const hero = (tier: number) => UNITS.find((u) => u.tier === tier && u.shop !== false && !u.piece)!;
+  const hero = (tier: number) => UNITS.find((u) => u.tier === tier && u.shop !== false && !u.piece && unitInSeason(u, 7))!; // the games here are season 7's
 
   test('gloves on II-1, III-1 and IV-1: tier 3, 4 and 5', () => {
     const { state, p } = pacGame();
@@ -2000,8 +2001,8 @@ describe('Zhu Yong', () => {
   test('a power card round offers the raised tier, and pays the treasures then', () => {
     const { state, z } = zhuGame();
     takeCard(state, z);
-    state.powerTiers = ['gold', 'blue'];
-    state.round = POWER_CARD_ROUNDS[0];
+    state.powerTiers = [null, 'gold', 'blue'];
+    state.round = POWER_CARD_ROUNDS[1];
     z.powerOffer = undefined;
     offerPowerCards(state, z);
     expect(z.powerOffer!.tier).toBe('gold');
@@ -2009,7 +2010,7 @@ describe('Zhu Yong', () => {
     expect(z.treasures).toHaveLength(2);
     expect(z.powerOffer!.cards.every((id) => powerPool('gold').includes(id))).toBe(true);
     applyAction(state, z.id, { type: 'pickPower', card: z.powerOffer!.cards[0] });
-    state.round = POWER_CARD_ROUNDS[1];
+    state.round = POWER_CARD_ROUNDS[2];
     offerPowerCards(state, z);
     expect(z.powerOffer).toMatchObject({ tier: 'gold', from: 'blue' });
     expect(z.treasures).toHaveLength(2);
@@ -2338,7 +2339,7 @@ describe('Moscow', () => {
 
   test('the charge: 2 copies from nothing; a lone 1-star 5-gold hero goes 2-star at once; selling returns nothing to the pool', () => {
     const { state, m } = moscowGame();
-    const five = UNITS.find((u) => u.tier === 5 && u.shop !== false && !u.piece && (u.mergeSize ?? 3) === 3)!;
+    const five = UNITS.find((u) => u.tier === 5 && u.id in state.pool && !u.piece && (u.mergeSize ?? 3) === 3)!;
     const u = bench(m, five.id);
     expect(applyAction(state, m.id, { type: 'ritualCopy', unit: u.uid }).ok).toBe(false); // no charge yet
     m.ritual!.charges = 1;

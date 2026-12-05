@@ -1,5 +1,6 @@
 import { EQUIPMENT } from './items';
 import { describe, expect, test } from 'bun:test';
+import { unitInSeason } from './seasons';
 import { applyAction, trimBoard } from './actions';
 import { defenseMult, simulateCombat } from './combat';
 import { GRAVE_WHISPER } from './skills';
@@ -38,10 +39,16 @@ function field(p: Player, units: [defId: string, star: Star, cell: number][]): n
 const wanderers = (p: Player) => [...p.board, ...p.bench].filter((u) => u && NECROMANCER.wanderers.includes(u.defId));
 
 describe('Necromancer', () => {
-  test('six units at 1, 2, 2, 3, 4, 5 gold crossing Mage, Phasewarper, Hunter, Defender, Scavenger and Weapon Master', () => {
-    const units = UNITS.filter((u) => u.shop !== false && u.traits.includes('necromancer')).sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
-    expect(units.map((u) => u.tier)).toEqual([1, 2, 2, 3, 4, 5]);
-    expect(units.map((u) => u.traits.filter((t) => t !== 'necromancer'))).toEqual([['mage'], ['phasewarper'], ['hunter'], ['defender'], ['scavenger'], ['weaponmaster']]);
+  test('six units at 1, 2, 2, 3, 4, 5 gold crossing Mage, Phasewarper, Hunter (season 7: Natalie) or Stargazer (season 8: Selena), Defender (season 7: Tig) or Dauntless (season 8: Johnson), Scavenger and Weapon Master', () => {
+    for (const [season, two, three] of [[7, 'hunter', 'defender'], [8, 'stargazer', 'dauntless']] as const) {
+      const units = UNITS.filter((u) => u.shop !== false && unitInSeason(u, season) && u.traits.includes('necromancer')).sort((a, b) => a.tier - b.tier || a.id.localeCompare(b.id));
+      expect(units.map((u) => u.tier)).toEqual([1, 2, 2, 3, 4, 5]);
+      expect(units.map((u) => u.traits.filter((t) => t !== 'necromancer'))).toEqual([['mage'], ['phasewarper'], [two], [three], ['scavenger'], ['weaponmaster']]);
+    }
+    expect(UNIT_BY_ID.johnson).toMatchObject({ tier: 3, range: 1, mana: 50, attackTicks: 15, attackType: 'magic', skill: 'gravebolt' });
+    expect(UNIT_BY_ID.selena).toMatchObject({ tier: 2, range: 4, mana: 20, attackTicks: 13, attackType: 'magic', skill: 'umbraarrow' });
+    expect(UNIT_BY_ID.selena.starStats).toEqual({ hp: [1705, 3069, 5524], atk: [90, 130, 175], ap: [90, 130, 175] });
+    expect(UNIT_BY_ID.johnson.starStats).toEqual({ hp: [2840, 5115, 9665], atk: [135, 205, 275], ap: [135, 205, 275] });
   });
 
   test('the grave appears (at 0) once two Necromancers are on the board, and stays', () => {
@@ -189,8 +196,8 @@ function fieldFoe(p: Player) {
 }
 
 describe('Plane Wanderer', () => {
-  test('eight 5-gold variants, one per role: Fighter, Deadeye, Hunter, Dauntless, Stargazer, Weapon Master, Mage, Defender', () => {
-    expect(NECROMANCER.wanderers.map((id) => [UNIT_BY_ID[id].tier, ...UNIT_BY_ID[id].traits])).toEqual([
+  test('season 7: eight 5-gold variants, one per role: Fighter, Deadeye, Hunter, Dauntless, Stargazer, Weapon Master, Mage, Defender', () => {
+    expect(NECROMANCER.wanderers.filter((id) => unitInSeason(UNIT_BY_ID[id], 7)).map((id) => [UNIT_BY_ID[id].tier, ...UNIT_BY_ID[id].traits])).toEqual([
       [5, 'fighter'],
       [5, 'deadeye'],
       [5, 'hunter'],

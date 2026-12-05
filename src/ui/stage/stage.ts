@@ -6,6 +6,7 @@ import type { CombatEvent } from '../../game/combat';
 import { BENCH_SIZE, BOARD_COLS, BOARD_ROWS, MOVE_TICKS, TICKS_PER_SECOND } from '../../game/config';
 import type { Fight } from '../../game/game';
 import { boardToGrid, GRID_H, GRID_W, gridIndex, viewPoint, type Point, type Side } from '../../game/grid';
+import { CELLS, mountCell, riderCell } from '../../game/mount';
 import { playerTraits, traitTiles } from '../../game/traits';
 import type { Loc, Player } from '../../game/types';
 import { UNIT_BY_ID } from '../../game/units';
@@ -45,6 +46,8 @@ export interface StageHandlers {
   cellClick(loc: Loc): void;
   drop(from: Loc, to: Loc | 'sell'): void;
   dragging(on: boolean): void;
+  dismount(uid: number): void; // a rider + mount pair's X: the rider steps off
+
 }
 
 export interface Playback {
@@ -206,7 +209,7 @@ export class Stage {
     if (ring) for (const cell of [ring.cell, ring.arena]) tiles.set(gridIndex(boardToGrid(0, cell)), 'duelring');
     const targets = new Set<string>();
     if (view.selectedUid !== null) {
-      p.board.forEach((u, index) => !u && targets.add(key({ area: 'board', index })));
+      p.board.forEach((u, index) => !u && index < CELLS && targets.add(key({ area: 'board', index })));
       p.bench.forEach((u, index) => !u && targets.add(key({ area: 'bench', index })));
     }
     this.drawBoard(tiles, true, targets);
@@ -219,8 +222,13 @@ export class Stage {
     for (const area of ['board', 'bench'] as const) {
       (area === 'board' ? p.board : p.bench).forEach((u, index) => {
         if (!u) return;
+        // A rider riding a mount is drawn with it, as one piece on the mount's cell.
+        if (area === 'board' && mountCell(p.board, index) >= 0) return;
+        const rides = area === 'board' ? riderCell(p.board, index) : -1;
+        const rider = rides >= 0 ? p.board[rides]! : null;
         const loc: Loc = { area, index };
         const token = makeToken({
+          ...(rider && { rider: { defId: rider.defId, star: rider.star } }),
           defId: u.defId,
           star: u.star,
           copies: u.copies,
@@ -242,11 +250,33 @@ export class Stage {
         token.root.cursor = 'grab';
         token.root.on('pointerdown', (e) => this.press(e, u.uid, loc, token));
         this.layers.units.addChild(token.root);
+        if (rider) this.dismountButton(token, rider.uid);
       });
     }
     // Draw now: Pixi computes world positions while rendering, and hit-testing uses them, so new
     // tokens must not wait for the next frame or a click right after a rebuild misses them.
     this.app.render();
+  }
+
+  // The X on a rider + mount pair, top right of its shield: the rider steps off.
+  private dismountButton(token: TokenView, uid: number): void {
+    const u = this.L.unit;
+    const r = Math.max(8, u * 0.12);
+    const x = new Container();
+    x.addChild(new Graphics().circle(0, 0, r).fill(0x000000).stroke({ width: 2, color: COLORS.foe }));
+    x.addChild(new Graphics().moveTo(-r * 0.45, -r * 0.45).lineTo(r * 0.45, r * 0.45).moveTo(r * 0.45, -r * 0.45).lineTo(-r * 0.45, r * 0.45).stroke({ width: 2.5, color: 0xffffff }));
+    const b = token.root.getLocalBounds();
+    x.position.set(b.x + b.width - r, b.y + r);
+    x.eventMode = 'static';
+    x.cursor = 'pointer';
+    x.on('pointerdown', (e) => {
+      e.stopPropagation();
+      this.on.dismount(uid);
+    });
+    // A child of the token, so it moves with it; the token's other parts still take no clicks of their own.
+    for (const c of token.root.children) c.eventMode = 'none';
+    token.root.addChild(x);
+    token.root.interactiveChildren = true;
   }
 
   // A press on a unit: a click if it barely moves, otherwise a drag that follows the pointer
@@ -264,6 +294,17 @@ export class Stage {
       marker.clear();
       if (loc) marker.poly(this.shapeOf(loc, GLOW_INSET)).fill({ color: COLORS.accent, alpha: 0.18 }).stroke({ width: 2, color: COLORS.accent, alpha: 0.9 });
     };
+    // Dragging a rider: every mount not yet ridden lights up ice blue: drop it there to ride.
+    const saddles = new Graphics();
+    saddles.eventMode = 'none';
+    const board = this.prep?.player.board ?? [];
+    const dragged = from.area === 'board' ? board[from.index] : this.prep?.player.bench[from.index];
+    if (dragged && UNIT_BY_ID[dragged.defId].ride === 'rider') {
+      board.forEach((m, cell) => {
+        if (UNIT_BY_ID[m?.defId ?? '']?.ride !== 'mount' || riderCell(board, cell) >= 0) return;
+        saddles.poly(this.shapeOf({ area: 'board', index: cell }, GLOW_INSET)).fill({ color: SADDLE, alpha: 0.3 }).stroke({ width: 2, color: SADDLE, alpha: 0.9 });
+      });
+    }
     const local = (ev: PointerEvent) => {
       const r = canvas.getBoundingClientRect();
       return { x: ev.clientX - r.left, y: ev.clientY - r.top };
@@ -273,7 +314,7 @@ export class Stage {
         if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_THRESHOLD) return;
         dragging = true;
         this.layers.top.addChild(piece);
-        this.layers.cells.addChild(marker);
+        this.layers.cells.addChild(saddles, marker);
         piece.alpha = 0.9;
         token.setLift(DRAG_LIFT);
         this.on.dragging(true);
@@ -288,6 +329,7 @@ export class Stage {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      saddles.destroy();
       if (!dragging) return this.on.unitClick(uid);
       marker.destroy();
       this.on.dragging(false);
@@ -336,11 +378,13 @@ export class Stage {
     const views = new Map<number, View>();
     const addView = (f: Fighter) => {
       const token = makeToken({
-        defId: f.defId,
-        star: f.star,
+        // A rider on its mount: drawn as the pair, like on the prep board.
+        defId: f.mount?.defId ?? f.defId,
+        star: f.mount?.star ?? f.star,
         copies: f.copies,
         merc: f.merc,
         signature: f.signature,
+        rider: f.mount && { defId: f.defId, star: f.star },
         size: this.L.unit,
         crowned: f.chosen !== null,
         leads: f.leads,
@@ -471,10 +515,7 @@ export class Stage {
           setBar(e.target, 'mana', e.targetMana);
           deliver(e.id, e.target, e.type === 'attack', () => {
             hit(e.target, e.damage);
-            if (e.master) {
-              flash(e.target, COLORS.master, 260);
-              pop(e.target, `${e.damage}${e.crit ? '!!' : '!'}`, COLORS.master, e.crit ? 27 : 24, '900');
-            } else if (e.crit) pop(e.target, `${e.damage}!`, COLORS.crit, 22, '900');
+            if (e.crit) pop(e.target, `${e.damage}!`, COLORS.crit, 22, '900');
             else pop(e.target, String(e.damage), e.type === 'cast' ? COLORS.spell : COLORS.text, e.type === 'cast' ? 19 : 16, '900');
           });
           break;
@@ -687,4 +728,5 @@ export class Stage {
   }
 }
 
+const SADDLE = 0x7fd8ff; // Frost Rider: where a dragged rider would mount
 const key = (loc: Loc) => `${loc.area}:${loc.index}`;

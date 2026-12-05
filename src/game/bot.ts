@@ -1,4 +1,6 @@
 import { canUseEnhancer } from './enhancer';
+import { CELLS, freeCell } from './mount';
+import { seasonOf } from './seasons';
 import { gloveBlock } from './gloves';
 import { interestCapOf } from './powerCards';
 import { bloodBlock } from './blood';
@@ -57,7 +59,7 @@ function easyBot(state: GameState, p: Player): void {
 
   for (let i = 0; i < p.bench.length && boardCount(p) < heroCapOf(p); i++) {
     if (!p.bench[i]) continue;
-    const to = p.board.indexOf(null);
+    const to = freeCell(p.board);
     applyAction(state, p.id, { type: 'move', from: { area: 'bench', index: i }, to: { area: 'board', index: to } });
   }
 
@@ -122,7 +124,7 @@ export function useOrb(state: GameState, p: Player): void {
   let best: { unit: number; trait: string; score: number } | null = null;
   for (const u of p.board) {
     if (!u) continue;
-    for (const trait of orbOptions(p.orbs[0], u.defId)) {
+    for (const trait of orbOptions(p.orbs[0], u.defId, seasonOf(state))) {
       const n = (counts[trait] ?? 0) + 1;
       const score = (traitLevel(trait, n) - traitLevel(trait, n - 1)) * 100 + n;
       if (!best || score > best.score) best = { unit: u.uid, trait, score };
@@ -167,7 +169,7 @@ export function playRing(state: GameState, p: Player): void {
   if (!duel) return;
   const move = (from: number, to: number) => applyAction(state, p.id, { type: 'move', from: { area: 'board', index: from }, to: { area: 'board', index: to } });
   if (p.board[duel.arena]) {
-    const free = p.board.findIndex((u, i) => !u && i !== duel.cell && i !== duel.arena);
+    const free = p.board.findIndex((u, i) => !u && i < CELLS && i !== duel.cell && i !== duel.arena);
     if (free < 0) return;
     move(duel.arena, free);
   }

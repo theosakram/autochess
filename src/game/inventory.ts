@@ -9,7 +9,8 @@ import { BASIC_ITEMS, baseItemOf, EQUIPMENT, ITEMS, type EquipmentGroup } from '
 import { nextInt, shuffle } from './rng';
 import { applyMods, type StatKey, type StatMod, type Stats } from './stats';
 import { constellationOf, DISCO_FEVER, discoStarsOf, enhanceOwned, extraOfferingsOf, offeringShareOf, powerMods, ROGUE_MERCENARY, SIGNATURE, TEAMWORK_COUNT } from './powerCards';
-import { fieldedMistOrbs, playerTraitCounts, playerTraits, traitLeaders, TRAITS, unitStats, type TraitLevels } from './traits';
+import { riderCell, spotOf } from './mount';
+import { FROST_RIDER, fieldedMistOrbs, playerTraitCounts, playerTraits, MECHA_PARTS, mechaLenders, traitLeaders, TRAITS, unitStats, type MechaPart, type TraitLevels } from './traits';
 import type { GameState, Item, Player, Unit } from './types';
 import { UNIT_BY_ID } from './units';
 
@@ -52,7 +53,8 @@ export function activeItems(items: Item[], levels: TraitLevels): { id: string; t
   return items.flatMap((it) => {
     const tier = effectiveTier(it, levels);
     // uid and count only for items with a counter (Supreme Blade), so everything else is as before.
-    return tier ? [{ id: it.id, tier, ...(ITEMS[it.id].counted && { uid: it.uid, count: it.count ?? 0 }) }] : [];
+    const counter = ITEMS[it.id].counted || ITEMS[it.id].thunderGod;
+    return tier ? [{ id: it.id, tier, ...(counter && { uid: it.uid, count: it.count ?? 0 }) }] : [];
   });
 }
 
@@ -75,6 +77,8 @@ export function syncItems(state: GameState, p: Player): void {
       if (left.length === 0) break;
       p.items.push({ uid: state.nextUid++, id: left[nextInt(state, left.length)], tier: 1, holder: null });
     }
+    const top = rule.top;
+    if (top && level >= top.level && !p.items.some((it) => baseItemOf(it.id) === top.item)) p.items.push({ uid: state.nextUid++, id: top.item, tier: 1, holder: null });
   }
   // Cards that keep items enhanced (Gustiwana Unbound, Manic Slam...): new ones included.
   enhanceOwned(p);
@@ -206,7 +210,7 @@ function resolveField(p: Player, levels: TraitLevels, chosen: Record<string, str
     const honorary = [...mine];
     const leads = Object.keys(leaders).filter((id) => leaders[id].includes(u.uid));
     const big = [...mine].filter((t) => (counts[t] ?? 0) >= TEAMWORK_COUNT).length;
-    const mods: StatMod[] = [...extra, ...powerMods(p, cell, heldBy(p, u.uid).length, big, u.defId)];
+    const mods: StatMod[] = [...extra, ...powerMods(p, spotOf(cell), heldBy(p, u.uid).length, big, u.defId)];
     // Rogue Mercenary: its permanent buff.
     if (u.merc) mods.push({ stat: 'damageAmp', add: ROGUE_MERCENARY.damage }, { stat: 'hp', add: ROGUE_MERCENARY.hp });
     if (disco.has(u.uid)) mods.push({ stat: 'atk', pct: DISCO_FEVER.atk }, { stat: 'ap', pct: DISCO_FEVER.atk });
@@ -226,6 +230,8 @@ function resolveField(p: Player, levels: TraitLevels, chosen: Record<string, str
     // Fanny: the hero on her steel cable.
     const cable = u.uid === markedUid(p, 'cable') ? powersOf(p).cable : undefined;
     if (cable) mods.push({ stat: 'atk', pct: cable.hybridAtk }, { stat: 'ap', pct: cable.hybridAtk });
+    // Titan: the super mecha takes every fielded mecha's part, its own included.
+    mods.push(...mechaParts(p, levels, cell).flatMap((m) => m.mods ?? []));
     // Alice: a Blood Pact hero's piled-up copies (and her card).
     mods.push(...bloodMods(p, u));
     // Johnson's card: every Johnnie.
@@ -248,6 +254,18 @@ function resolveField(p: Player, levels: TraitLevels, chosen: Record<string, str
     // Luo Yi: the Essence Core's holder.
     if (core === u.uid) mods.push(...essenceMods(p));
     stats.set(u.uid, unitStats(UNIT_BY_ID[u.defId], u.star, { levels, cell, scale, chosen, stacks: p.stacks, items, honorary, leads, extra: mods }));
+  });
+  // Frost Rider: a riding rider adds a share of its mount's attack and magic attack.
+  const inherit = levels.frostrider ? FROST_RIDER.inherit[levels.frostrider - 1] : 0;
+  p.board.forEach((mount, cell) => {
+    const r = riderCell(p.board, cell);
+    if (!inherit || r < 0) return;
+    const [from, rider] = [stats.get(mount!.uid)!, p.board[r]!.uid];
+    stats.set(rider, applyMods(stats.get(rider)!, [
+      { stat: 'atk', add: Math.round(from.atk * inherit) },
+      { stat: 'ap', add: Math.round(from.ap * inherit) },
+      { stat: 'hp', add: Math.round(from.hp * FROST_RIDER.hp) },
+    ]));
   });
   for (const holder of p.board) {
     if (!holder) continue;
@@ -275,3 +293,10 @@ export const fieldStats = (p: Player, levels: TraitLevels, chosen: Record<string
 
 export const auraGrants = (p: Player, levels: TraitLevels, chosen: Record<string, string> = {}) =>
   resolveField(p, levels, chosen, 1).auras;
+
+// Titan: the parts the super mecha standing on `cell` gets from every fielded mecha, itself included (none for anyone else).
+export function mechaParts(p: Player, levels: TraitLevels, cell: number): MechaPart[] {
+  if (!levels.titan) return [];
+  const isMember = (defId: string) => p.board.some((b) => b?.defId === defId && heroTraits(p, b, activeItems(heldBy(p, b.uid), levels)).has('titan'));
+  return mechaLenders(levels.titan, p.board, cell, isMember).flatMap((id) => (MECHA_PARTS[id] ? [MECHA_PARTS[id]] : []));
+}

@@ -1,4 +1,5 @@
 import { draw } from './altar';
+import { seasonOf } from './seasons';
 import { powersOf } from './commanders';
 import { STAGE_ONE_ROUNDS, STAGE_ROUNDS, stageRound } from './config';
 import { EQUIPMENT } from './items';
@@ -39,7 +40,7 @@ export function openBox(state: GameState): void {
     return defId ? [{ kind: 'hero', defId }] : [];
   });
   const orbCount = byStage(BOX.orbs, stage);
-  const orbs = shuffle(state, orbTraits()).slice(0, orbCount).map((trait): BoxPrize => ({ kind: 'orb', trait }));
+  const orbs = shuffle(state, orbTraits(seasonOf(state))).slice(0, orbCount).map((trait): BoxPrize => ({ kind: 'orb', trait }));
   const items = shuffle(state, [...EQUIPMENT]).slice(0, BOX.slots - orbCount).map((id): BoxPrize => ({ kind: 'item', id }));
   const caps = Array.from({ length: BOX.capacity }, (): BoxPrize => ({ kind: 'capacity' }));
   // Ties on hp in random order.

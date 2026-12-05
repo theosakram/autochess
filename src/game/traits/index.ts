@@ -12,6 +12,8 @@ import { baseItemOf, isEnhanced, ITEMS } from '../items';
 import { dragonAltar } from './dragonAltar';
 import { fighter } from './fighter';
 import { gustiwana } from './gustiwana';
+import { dawnbreaker } from './dawnbreaker';
+import { frostRider } from './frostRider';
 import { hunter } from './hunter';
 import { mage } from './mage';
 import { mistbender } from './mistbender';
@@ -24,6 +26,10 @@ import { skybringer } from './skybringer';
 import { stargazer } from './stargazer';
 import { weaponMaster } from './weaponMaster';
 import { storyweaver } from './storyweaver';
+import { dragonslayer } from './dragonslayer';
+import { titan } from './titan';
+import { fairyTail } from './fairyTail';
+import { type Season, seasonOf, traitInSeason, unitInSeason } from '../seasons';
 import type { FightTally, Pulse, RoundStart, TraitDef, Trigger } from './types';
 
 export type { StackReward, FightTally, Pulse, RoundStart, TraitDef, Trigger, UnitContext } from './types';
@@ -35,6 +41,8 @@ export { DEFENDER } from './defender';
 export { DRAGON_ALTAR } from './dragonAltar';
 export { FIGHTER } from './fighter';
 export { GUSTIWANA } from './gustiwana';
+export { DAWNBREAKER } from './dawnbreaker';
+export { FROST_RIDER } from './frostRider';
 export { HUNTER } from './hunter';
 export { MAGE } from './mage';
 export { MISTBENDER } from './mistbender';
@@ -46,17 +54,21 @@ export { SCAVENGER } from './scavenger';
 export { SKYBRINGER } from './skybringer';
 export { STARGAZER } from './stargazer';
 export { STORYWEAVER } from './storyweaver';
+export { DRAGONSLAYER } from './dragonslayer';
+export { FAIRY_TAIL } from './fairyTail';
+export { MECHA_PARTS, MECHA_TEXT, mechaLenders, TITAN, type MechaPart } from './titan';
 export { WEAPON_MASTER } from './weaponMaster';
 
 // Every trait in the game. A new trait is a new module plus one entry here.
-export const TRAITS: Record<string, TraitDef> = Object.fromEntries([stargazer, hunter, dragonAltar, skybringer, deadeye, phasewarper, storyweaver, scavenger, gustiwana, mooneater, cultOfFire, mage, astral, defender, weaponMaster, fighter, dauntless, necromancer, mistbender, spectre].map((t) => [t.id, t]));
+export const TRAITS: Record<string, TraitDef> = Object.fromEntries([stargazer, hunter, dragonAltar, skybringer, deadeye, phasewarper, storyweaver, scavenger, gustiwana, mooneater, cultOfFire, mage, astral, defender, weaponMaster, fighter, dauntless, necromancer, mistbender, spectre, dragonslayer, titan, fairyTail, dawnbreaker, frostRider].map((t) => [t.id, t]));
 
 // The factions and roles a random orb reward can be (Box round, Prime Selection, Legacy of Valor, Mist Shop random
 // orbs and the prizes built on them, Zhu Yong's treasure): only those that reach a 6 breakpoint, so never a small
 // trait like Phasewarper, Scavenger, Storyweaver, Mooneater or Mistbender. `kind`: just factions, or just roles.
-export const orbTraits = (kind?: 'faction' | 'role'): string[] =>
+// Only the match's season's traits.
+export const orbTraits = (season: Season, kind?: 'faction' | 'role'): string[] =>
   Object.values(TRAITS)
-    .filter((t) => (kind ? t.kind === kind : t.kind === 'faction' || t.kind === 'role') && t.breakpoints.includes(6))
+    .filter((t) => (kind ? t.kind === kind : t.kind === 'faction' || t.kind === 'role') && t.breakpoints.includes(6) && traitInSeason(t, season))
     .map((t) => t.id);
 
 // Trait id -> active level (1 = first breakpoint). Inactive traits are absent.
@@ -178,12 +190,25 @@ export function traitLeaders(
   return leaders;
 }
 
+// Rolled once at game start: for each trait of the match's season with randomMembers, one random hero of each of
+// those costs from the pool (not already a member) joins it, for everyone, all game.
+export function rollGrants(state: { rng: number; pool: Record<string, number>; season?: Season }): Orb[] {
+  return Object.values(TRAITS)
+    .filter((t) => t.randomMembers && traitInSeason(t, seasonOf(state)))
+    .flatMap((t) =>
+      t.randomMembers!.flatMap((tier) => {
+        const open = UNITS.filter((u) => u.id in state.pool && u.tier === tier && !u.traits.includes(t.id));
+        return open.length ? [{ defId: open[nextInt(state, open.length)].id, trait: t.id }] : [];
+      }),
+    );
+}
+
 // Rolled once at game start: each `chosen` trait picks one eligible unit for everyone, all game.
-export function rollChosen(rng: { rng: number }): Record<string, string> {
+export function rollChosen(rng: { rng: number; season?: Season }): Record<string, string> {
   const picks: Record<string, string> = {};
   for (const t of Object.values(TRAITS)) {
     if (!t.chosen) continue;
-    const pool = UNITS.filter((u) => u.traits.includes(t.id) && t.chosen!.tiers.includes(u.tier));
+    const pool = UNITS.filter((u) => u.traits.includes(t.id) && t.chosen!.tiers.includes(u.tier) && unitInSeason(u, seasonOf(rng)));
     if (pool.length > 0) picks[t.id] = pool[nextInt(rng, pool.length)].id;
   }
   return picks;
@@ -236,19 +261,20 @@ export function unitTriggers(levels: TraitLevels, traits: Iterable<string>): { t
 }
 
 // A player's active traits: their board plus their orb.
-export const playerTraits = (p: Pick<Player, 'board' | 'orb' | 'mistOrbs' | 'twilight'>) => activeTraits(p.board, p.orb, fieldedMistOrbs(p));
+export const playerTraits = (p: Pick<Player, 'board' | 'orb' | 'mistOrbs' | 'twilight' | 'grants'>) => activeTraits(p.board, p.orb, fieldedMistOrbs(p));
 // A player's trait counts: board, Magic Orb and Mist orbs.
-export const playerTraitCounts = (p: Pick<Player, 'board' | 'orb' | 'mistOrbs' | 'twilight'>) => traitCounts(p.board, p.orb, fieldedMistOrbs(p));
+export const playerTraitCounts = (p: Pick<Player, 'board' | 'orb' | 'mistOrbs' | 'twilight' | 'grants'>) => traitCounts(p.board, p.orb, fieldedMistOrbs(p));
 // Mist orbs on fielded units, as orbs on their unit type. Each counts once, even on two copies of a type.
 // Lunox's Twilight Blessing counts the same way, while the very unit it's on is fielded.
-export function fieldedMistOrbs(p: Pick<Player, 'board' | 'mistOrbs' | 'twilight'>): Orb[] {
+// The match's random trait members (Dragonslayer's) count the same way, as orbs on their hero type.
+export function fieldedMistOrbs(p: Pick<Player, 'board' | 'mistOrbs' | 'twilight' | 'grants'>): Orb[] {
   const orbs = (p.mistOrbs ?? []).flatMap((o) => {
     const holder = p.board.find((u) => u && u.uid === o.holder);
     return holder ? [{ defId: holder.defId, trait: o.trait }] : [];
   });
   const tw = p.twilight;
   const blessed = tw?.trait && tw.holder !== null ? p.board.find((u) => u && u.uid === tw.holder) : null;
-  return blessed ? [...orbs, { defId: blessed.defId, trait: tw!.trait! }] : orbs;
+  return [...orbs, ...(blessed ? [{ defId: blessed.defId, trait: tw!.trait! }] : []), ...(p.grants ?? [])];
 }
 
 // Round-start economy of every active trait for this player.

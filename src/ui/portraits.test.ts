@@ -5,11 +5,12 @@ import { PORTRAITS, portraitHtml } from './portraits';
 import { TIER_COLORS } from './stage/theme';
 
 describe('hero portraits', () => {
-  test('every hero has a picture, and no two share one', () => {
+  test('every hero has a picture, and no two share one (a hero remade for another season keeps its own)', () => {
     for (const u of UNITS) expect(PORTRAITS[u.id]).toBeTruthy();
-    const pictures = Object.values(PORTRAITS);
-    expect(new Set(pictures).size).toBe(pictures.length);
-    expect(pictures.length).toBe(UNITS.length);
+    const byName = new Map(UNITS.map((u) => [u.name, PORTRAITS[u.id]]));
+    for (const u of UNITS) expect(PORTRAITS[u.id]).toBe(byName.get(u.name)!);
+    expect(new Set(byName.values()).size).toBe(byName.size);
+    expect(Object.keys(PORTRAITS).length).toBe(UNITS.length);
   });
 
   test('the plate follows the cost (unless a hand-made icon brings its own), and the 7-gold is its own colour', () => {

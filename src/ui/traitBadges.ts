@@ -17,6 +17,12 @@ export const TRAIT_BADGES: Record<string, TraitBadge> = {
   astral: { color: 0x5d6ea6, ink: 0x211f63, d: 'M12 1L14.5 9.5L23 12L14.5 14.5L12 23L9.5 14.5L1 12L9.5 9.5Z' },
   cultoffire: { color: 0x8a1871, ink: 0xe5dbfd, d: 'M12 2C13 7 19 9 19 15C19 19 16 22 12 22C8 22 5 19 5 15C5 12 7 10 8.5 8C9 10 10 11 11.5 11C12.5 8 11 5 12 2Z' },
   dragonaltar: { color: 0x640c69, ink: 0xf2beff, d: 'M6 3C8 9 8 15 5 21C10 16 11 9 6 3Z M12 2C14 9 14 15 11 22C16 16 17 8 12 2Z M18 3C20 9 20 15 17 21C22 16 23 9 18 3Z' },
+  dragonslayer: { color: 0x1f5a4a, ink: 0xffd27a, d: 'M11 2H13V14H16.5V16H13V19.5H14.5V22H9.5V19.5H11V16H7.5V14H11Z M4 6L8 3L9.5 4.5L5.5 7.5Z M20 6L16 3L14.5 4.5L18.5 7.5Z' },
+  titan: { color: 0x3a4652, ink: 0x9fe0ff, d: 'M8 3H16V7H19V12H16V15H18V21H14V16H10V21H6V15H8V12H5V7H8Z', cut: 'M9.5 8.5H11V10H9.5Z M13 8.5H14.5V10H13Z' },
+  fairytail: { color: 0x7a2a3a, ink: 0xffe6a8, d: 'M12 6C11.2 9 11.2 15 12 18C12.8 15 12.8 9 12 6Z M11.5 11C9 6 4.5 4 2.5 6C2.5 9.5 6 12 11.5 12Z M12.5 11C15 6 19.5 4 21.5 6C21.5 9.5 18 12 12.5 12Z M11.5 13C8 13 4.5 15 4 19C7 19.5 10 17 11.5 14Z M12.5 13C16 13 19.5 15 20 19C17 19.5 14 17 12.5 14Z' },
+  // Dawnbreaker: the sun rising over the horizon, three rays.
+  frostrider: { color: 0x1f5f8a, ink: 0xd8f4ff, d: 'M11 2H13V22H11Z M2.6 7.4L3.6 5.7L21.4 16.6L20.4 18.3Z M3.6 18.3L2.6 16.6L20.4 5.7L21.4 7.4Z' },
+  dawnbreaker: { color: 0x8a3a12, ink: 0xffd98a, d: 'M5 17C5 11 8.5 9.5 12 9.5C15.5 9.5 19 11 19 17Z M2 19H22V21H2Z M11 3H13V8H11Z M4.2 7.6L5.6 6.2L8.4 9L7 10.4Z M19.8 7.6L18.4 6.2L15.6 9L17 10.4Z' },
   gustiwana: { color: 0x5c1629, ink: 0xd49198, d: 'M12 2L18 10H15L20 17H14V22H10V17H4L9 10H6Z' },
   mistbender: {
     color: 0x50560e,

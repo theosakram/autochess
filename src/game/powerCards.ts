@@ -1,5 +1,6 @@
-import { rewardUnit } from './sync';
-import { BOARD_COLS, BOARD_ROWS, CARD_OFFER_SIZE, INTEREST_PER_10, MAX_INTEREST, roundAt, roundLabel, MAX_ITEMS_PER_UNIT, POWER_CARD_ROUNDS, SHOP_ODDS } from './config';
+import { rewardOptions, rewardUnit } from './sync';
+import { freeCell } from './mount';
+import { BOARD_COLS, BOARD_ROWS, CARD_OFFER_SIZE, INTEREST_PER_10, MAX_INTEREST, roundAt, roundLabel, MAX_ITEMS_PER_UNIT, SHOP_ODDS, blessingRound, HERO_GIFT_COSTS, powerRoundsOf } from './config';
 import { canClaimToBoard, gainUnit, giveStarred, giveTwoStar } from './actions';
 import { mergeUnits } from './merge';
 import { openChest } from './inventory';
@@ -11,9 +12,10 @@ import type { StatMod } from './stats';
 import { orbTraits, TRAITS } from './traits';
 import type { GameState, Player, PowerDeal, PowerOffer, PowerTier, Star } from './types';
 import { openTreasure, raisedTier } from './treasure';
-import { JOHNNIE_FACTIONS, JOHNNIE_ROLES, turretId, UNIT_BY_ID, UNITS } from './units';
+import { CURRENT_SEASON, type Season, seasonOf, unitInSeason } from './seasons';
+import { JOHNNIE_FACTIONS, JOHNNIE_ROLES, turretId, UNIT_BY_ID, UNITS, unitPrice } from './units';
 
-// Power cards: picked on POWER_CARD_ROUNDS, at the tier the match rolled for that round (blue I, purple II,
+// Power cards: picked on the match's power card rounds (powerRoundsOf), at the tier the match rolled for that round (blue I, purple II,
 // gold III). Each card's numbers are by tier.
 export interface PowerCardDef {
   id: string;
@@ -92,6 +94,7 @@ export interface PowerCardDef {
   freeBuy?: Partial<Record<PowerTier, true>>; // each round's first hero bought is free
   sharpArmory?: Partial<Record<PowerTier, { pct: number; max: number }>>; // back row: attack and magic attack per basic attack
   allyCall?: Partial<Record<PowerTier, true>>; // each star-up gives a 1★ hero sharing a trait with it
+  festivities?: Partial<Record<PowerTier, true>>; // each round, buys a random hero by level (see RISING_FESTIVITIES)
   fullyArmed?: Partial<Record<PowerTier, true>>; // fights: heroes holding nothing borrow equipment
   levelCap?: Partial<Record<PowerTier, number>>; // the highest level the player can reach
   offerIf?: (p: Player) => boolean; // offered (and transmuted into) only while this holds
@@ -224,6 +227,7 @@ export const VAULT_UPGRADE = { interest: 8, gold: 18 };
 export const GOLDEN_ERA = { now: 10, perLevel: 5 };
 export const MORE_THE_MERRIER = 1; // gold per active synergy, after each fight
 export const DEATH_ORACLE = { shield: 35, refreshes: 35, hp: 1 };
+export const RISING_FESTIVITIES = { gold: 5, offset: 5 }; // gold on the pick; each round a hero costing level - offset (1 to 5), paid for
 export const COPYCAT = { gold: 6, duplicators: 1 };
 export const GLORIOUS_CLAIM = { store: 4, full: 8 };
 export const EXPERIENCED_SHUFFLE = { xp: 25, refreshXp: 2 };
@@ -259,7 +263,8 @@ export const BLESSING_ITEMS: Record<string, string | null> = {
   gustiwana: null,
   skybringer: null,
 };
-export const badgeHeroes = (trait: string) => UNITS.filter((u) => u.tier === BADGE_COST && u.shop !== false && !u.locked && !u.piece && u.traits.includes(trait)).map((u) => u.id);
+export const badgeHeroes = (trait: string, season: Season = CURRENT_SEASON) =>
+  UNITS.filter((u) => u.tier === BADGE_COST && u.shop !== false && unitInSeason(u, season) && !u.locked && !u.piece && u.traits.includes(trait)).map((u) => u.id);
 
 // Hero cards: a 3★ hero with a permanent buff. Outside the pool: it takes no copies and selling it returns none.
 export const SIGNATURE = { atk: 0.35, hp: 0.35 };
@@ -880,6 +885,16 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
     traitGold: { gold: MORE_THE_MERRIER },
     desc: () => `After each fight, gain <b>${MORE_THE_MERRIER}</b> gold for every synergy you had active.`,
   },
+  risingFestivities: {
+    id: 'risingFestivities',
+    name: 'Rising Festivities',
+    icon: '🎉',
+    tiers: ['gold'],
+    pickGold: { gold: RISING_FESTIVITIES.gold },
+    festivities: { gold: true },
+    desc: () =>
+      `Gain <b>${RISING_FESTIVITIES.gold}</b> gold now. At the start of each round after, buy a random hero costing your level − ${RISING_FESTIVITIES.offset} (at least 1 gold), at its price. Skipped when you can't afford it or have no room.`,
+  },
   deathOracle: {
     id: 'deathOracle',
     name: 'Death Oracle',
@@ -1042,6 +1057,12 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
   ),
 };
 
+// The economic wheel's cards (all dealt at gold).
+export const ECONOMIC_CARDS = [
+  'premiumClient', 'payday', 'fastGrowth', 'feelingLucky', 'shoppingSpree', 'allysCall', 'territoryAgreement', 'openingPromotion',
+  'vaultUpgrade', 'goldenEra', 'moreTheMerrier', 'deathOracle', 'risingFestivities', 'shieldOfFortuneSlow', 'shieldOfFortuneFast', 'gloriousClaim', 'experiencedShuffle',
+];
+
 // The tiers a card is offered at.
 export const cardTiers = (id: string): readonly PowerTier[] => POWER_CARDS[id].tiers ?? (['blue', 'purple', 'gold'] as const);
 
@@ -1051,7 +1072,7 @@ export const powerCardName = (id: string, tier: PowerTier) =>
 
 // The tier on offer this round, if it's a power card round.
 export const powerTierAt = (state: GameState, round: number): PowerTier | undefined =>
-  state.powerTiers?.[POWER_CARD_ROUNDS.indexOf(round)];
+  state.powerTiers?.[powerRoundsOf(state.wheel).indexOf(round)] ?? undefined;
 
 // The power cards that can be offered at `tier`.
 // The cards offered at `tier`; with a player, only those their state allows (offerIf) and never one they already
@@ -1080,8 +1101,18 @@ export function offerPowerCards(state: GameState, p: Player): void {
 // A round's deck at a tier: every card of the tier, shuffled once, shared by every player. Offers and rerolls
 // draw from the top, so everyone at the tier is shown the same cards in the same order (skipping the ones
 // they can't take).
+// On the economic wheel, only ECONOMIC_CARDS; on a blessing wheel's round, only Badges and Blessings.
 function powerDeck(state: GameState, round: number, tier: PowerTier): string[] {
-  return ((state.powerDecks ??= {})[`${round}:${tier}`] ??= shuffle(state, powerPool(tier)));
+  const pool = powerPool(tier).filter(
+    (id) =>
+      (state.wheel !== 'economic' || ECONOMIC_CARDS.includes(id)) &&
+      (round !== blessingRound(state.wheel) || !!POWER_CARDS[id].badge) &&
+      // A badge needs a 2-gold hero of its trait in the match's season (S7-only factions have none in S8).
+      (!POWER_CARDS[id].badge || Object.values(POWER_CARDS[id].badge!).every((t) => !t || badgeHeroes(t, seasonOf(state)).length > 0)) &&
+      // A hero card's hero must be in the match's season.
+      Object.values(POWER_CARDS[id].signature ?? {}).every((h) => !h || unitInSeason(UNIT_BY_ID[h], seasonOf(state))),
+  );
+  return ((state.powerDecks ??= {})[`${round}:${tier}`] ??= shuffle(state, pool));
 }
 
 // The next card in the offer's deck this player can take and hasn't been shown in this offer, if any.
@@ -1124,10 +1155,19 @@ export function pickPowerCard(state: GameState, p: Player, id: string): string |
   const tier = p.powerOffer.tier;
   p.powerOffer = undefined;
   gainPowerCard(state, p, id, tier);
+  if (state.wheel === 'hero') heroGift(state, p);
   const next = p.powerQueue?.shift();
   if (!p.powerQueue?.length) p.powerQueue = undefined;
   if (next) dealPowerOffer(state, p, next);
   return null;
+}
+
+// The hero wheel: a random hero of a random cost out of HERO_GIFT_COSTS, free, from the pool (none if it has none or
+// there's no room).
+function heroGift(state: GameState, p: Player): void {
+  const cost = HERO_GIFT_COSTS[nextInt(state, HERO_GIFT_COSTS.length)];
+  const unit = drawFromTier(state, cost, p, (d) => unitPrice(d.id) === cost && canClaimToBoard(p, d.id));
+  if (unit) gainUnit(state, p, unit, true);
 }
 
 // A power card joins the player's, with what it gives on the pick.
@@ -1138,7 +1178,7 @@ function gainPowerCard(state: GameState, p: Player, id: string, tier: PowerTier)
   const orbChoices = POWER_CARDS[id].factionOrbChoices?.[tier];
   if (orbChoices) {
     // Factions and roles in one pile, so any one of them is less likely to come up.
-    const factions = shuffle(state, orbTraits()).slice(0, orbChoices);
+    const factions = shuffle(state, orbTraits(seasonOf(state))).slice(0, orbChoices);
     if (factions.length === 1) giveFactionOrb(state, p, factions[0]);
     else p.factionOrbOffer = factions;
   }
@@ -1158,13 +1198,13 @@ function gainPowerCard(state: GameState, p: Player, id: string, tier: PowerTier)
   if (badge) {
     giveFactionOrb(state, p, badge);
     // The hero is outside the pool: none taken, none returned when sold.
-    const heroes = badgeHeroes(badge);
+    const heroes = badgeHeroes(badge, seasonOf(state));
     const unit = heroes[nextInt(state, heroes.length)];
     if (canClaimToBoard(p, unit)) gainUnit(state, p, unit, true, false, true);
   }
   const legacy = POWER_CARDS[id].legacy?.[tier];
   if (legacy) {
-    const factions = orbTraits('faction');
+    const factions = orbTraits(seasonOf(state), 'faction');
     const trait = factions[nextInt(state, factions.length)];
     giveFactionOrb(state, p, trait);
     for (let i = 0; i < legacy; i++) {
@@ -1382,7 +1422,7 @@ export function checkChestTriggers(state: GameState, p: Player): void {
   if (!p.chestTriggers?.length) return;
   const met = (tr: ChestTrigger) => (tr.hpBelow !== undefined && p.hp < tr.hpBelow) || (tr.level !== undefined && p.level >= tr.level);
   // A hero waits (trigger kept) until there's room for it on the bench or board.
-  const room = (tr: ChestTrigger) => !tr.unit || p.bench.includes(null) || p.board.includes(null);
+  const room = (tr: ChestTrigger) => !tr.unit || p.bench.includes(null) || freeCell(p.board) >= 0;
   const due = p.chestTriggers.filter((tr) => met(tr) && room(tr));
   if (!due.length) return;
   p.chestTriggers = p.chestTriggers.filter((tr) => !due.includes(tr));
@@ -1402,7 +1442,7 @@ function giveUnit(state: GameState, p: Player, defId: string): void {
   const unit = { uid: state.nextUid++, defId, star: 1 as const, ...(!pooled && defId in state.pool ? { shortfall: 1 } : {}) };
   const bench = p.bench.indexOf(null);
   if (bench >= 0) p.bench[bench] = unit;
-  else p.board[p.board.indexOf(null)] = unit;
+  else p.board[freeCell(p.board)] = unit;
   mergeUnits(p, defId);
 }
 
@@ -1446,7 +1486,7 @@ export function spendFortunes(p: Player, soaked: number): void {
 // Run on every sync.
 export function deliverTurrets(state: GameState, p: Player): void {
   while (p.turrets?.length) {
-    const cell = p.board.indexOf(null);
+    const cell = freeCell(p.board);
     const bench = cell < 0 ? p.bench.indexOf(null) : -1;
     if (bench < 0 && cell < 0) break;
     const { defId, from } = p.turrets.shift()!;
@@ -1524,6 +1564,18 @@ export function allyCall(state: GameState, p: Player, defId: string): void {
   gainUnit(state, p, unit, true);
 }
 
+// Rising Festivities: at round start, a random hero costing level - offset (1 to 5) is bought for its price,
+// if the player can pay and has room for it.
+export function riseFestivities(state: GameState, p: Player): void {
+  if (!(p.powerCards ?? []).some((c) => POWER_CARDS[c.id].festivities?.[c.tier])) return;
+  const cost = Math.min(5, Math.max(1, p.level - RISING_FESTIVITIES.offset));
+  if (p.gold < cost) return;
+  const unit = drawFromTier(state, cost, p, (d) => unitPrice(d.id) === cost && canClaimToBoard(p, d.id));
+  if (!unit) return;
+  p.gold -= cost;
+  gainUnit(state, p, unit, true);
+}
+
 // Fully Armed: before the round's fights, each fielded hero holding nothing borrows one random attack equipment
 // (physical or magic, by its basic attack) and one random armor piece. returnArms takes them back after.
 export function lendArms(state: GameState, p: Player): void {
@@ -1551,7 +1603,7 @@ export function deliverSignatures(state: GameState, p: Player): void {
 function openRift(state: GameState, p: Player, souls: number): void {
   const rule = TRAITS.necromancer.stacks!;
   p.stacks.necromancer = Math.min(rule.max, (p.stacks.necromancer ?? 0) + souls);
-  const options = rule.rewardUnits!;
+  const options = rewardOptions(state, 'necromancer');
   rewardUnit(state, p, 'necromancer'); // the grave's own: rolled (or its offer rolled) if it wasn't yet
   const taken = new Set([p.rewardUnit?.necromancer, ...(p.rewardOffer?.necromancer ?? []), p.rift?.defId]);
   const others = options.filter((id) => !taken.has(id));
@@ -1564,11 +1616,11 @@ function openRift(state: GameState, p: Player, souls: number): void {
 export function syncRift(state: GameState, p: Player): void {
   const rift = p.rift;
   if (!rift) return;
-  if (!rift.given && (p.bench.includes(null) || p.board.includes(null))) {
+  if (!rift.given && (p.bench.includes(null) || freeCell(p.board) >= 0)) {
     const unit = { uid: state.nextUid++, defId: rift.defId, star: 1 as const };
     const bench = p.bench.indexOf(null);
     if (bench >= 0) p.bench[bench] = unit;
-    else p.board[p.board.indexOf(null)] = unit;
+    else p.board[freeCell(p.board)] = unit;
     rift.given = true;
   }
   if (state.round >= EMERGENCY_RIFT.round) for (const u of [...p.board, ...p.bench]) if (u?.defId === rift.defId && u.star < 2) u.star = 2;

@@ -1,5 +1,6 @@
 import { MAX_ITEMS_PER_UNIT } from './config';
 import type { Loc, Player, Star, Unit } from './types';
+import { pairAt } from './mount';
 import { UNIT_BY_ID } from './units';
 
 const MAX_STAR = 3;
@@ -60,7 +61,7 @@ export function slotsOf(p: Player, area: Loc['area']): (Unit | null)[] {
   return area === 'bench' ? p.bench : p.board;
 }
 
-// Board copies come first so a merge keeps the unit fielded.
+// Board copies come first so a merge keeps the unit fielded; a rider or mount in a pair before them, so it stars up in place.
 export function findCopies(p: Player, defId: string, star: Star): Loc[] {
   const locs: Loc[] = [];
   for (const area of ['board', 'bench'] as const) {
@@ -68,7 +69,8 @@ export function findCopies(p: Player, defId: string, star: Star): Loc[] {
       if (u && u.defId === defId && u.star === star) locs.push({ area, index });
     });
   }
-  return locs;
+  const inPair = (l: Loc) => (l.area === 'board' && pairAt(p.board, l.index) ? 0 : 1);
+  return locs.sort((a, b) => inPair(a) - inPair(b));
 }
 
 // Removes a copy that's being merged into `keeper`; its items move over while there's room

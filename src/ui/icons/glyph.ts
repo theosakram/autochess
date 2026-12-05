@@ -20,7 +20,8 @@ const IRIDESCENT =
   '<stop offset="0.66" stop-color="#b48cff"/><stop offset="1" stop-color="#ffe27a"/>' +
   '</linearGradient></defs>';
 
-export function glyphIcon(d: string, colors: { ink: string; rim: string; plate: string }): GlyphIcon {
+// `extra`: raw SVG drawn over the glyph (hand-drawn icons' details: eye slits, a muzzle).
+export function glyphIcon(d: string, colors: { ink: string; rim: string; plate: string }, extra = ''): GlyphIcon {
   if (colors.ink === 'iridescent') {
     return {
       svg: wrap(`${IRIDESCENT}${rimPath(d, colors.rim)}<path d="${d}" fill="url(#ir)"/>`),
@@ -30,5 +31,5 @@ export function glyphIcon(d: string, colors: { ink: string; rim: string; plate: 
       board: { rim: wrap(rimPath(d, colors.rim)), ink: wrap(`${rimPath(d, 'none')}<path d="${d}" fill="#ffffff"/>`) },
     };
   }
-  return { svg: wrap(`${rimPath(d, colors.rim)}<path d="${d}" fill="${colors.ink}"/>`), plate: colors.plate };
+  return { svg: wrap(`${rimPath(d, colors.rim)}<path d="${d}" fill="${colors.ink}"/>${extra}`), plate: colors.plate };
 }

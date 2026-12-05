@@ -1,4 +1,4 @@
-import { WEAPON_MASTER } from '../game/traits/weaponMaster';
+import { defenseMult } from '../game/combat';
 import { MAX_LEVEL } from '../game/config';
 import { skillIcon } from './skillIcons';
 import { raisedTier } from '../game/treasure';
@@ -7,6 +7,8 @@ import { ritualCopyBlock, ritualLeft, ritualOfferBlock } from '../game/ritual';
 import { scoutBlock } from '../game/scout';
 import { ALTAR_REWARD_SVGS } from './icons/altarRewards';
 import { svgImg } from './icons';
+import { WHEEL_SVGS } from './icons/wheel';
+import { CURRENT_SEASON, type Season, SEASONS, traitInSeason, unitInSeason } from '../game/seasons';
 import { ALTAR_REWARD_BY_ID, altarCharges, DEMON_ALTAR_KEYS, nextAltarRound, type DemonAltarKey } from '../game/demonAltar';
 import { COMMANDER_CARD_SVGS } from './icons/commanderCards';
 import { COMMANDER_SVGS } from './icons/commanders';
@@ -20,7 +22,7 @@ import { claimable } from '../game/freya';
 import { shopPrice } from '../game/shop';
 import { autoHalo, beastOf, cardFace, COMMANDERS, enhanceValues, FREYA, MARKS, TERMS, markedUid, markKinds, PACQUIAO, powersOf, type MarkKind } from '../game/commanders';
 import { cardTiers, DEATH_ORACLE, TURRET_OF_GUARDIANS, interestCapOf, offeringShareOf, POWER_CARDS, canRerollPower, powerCardName, ROGUE_MERCENARY, shopOdds, SIGNATURE } from '../game/powerCards';
-import { COMMANDER_CARD_ROUND, POWER_CARD_ROUNDS, POWER_TIERS, BASE_REWARD, baseReward, POOL_SIZE, CREEP_ROUND, MAX_INTEREST, stageOf, WIN_GOLD, isMonsterRound, REROLL_COST, roman, roundAt, roundLabel, STAGE_ONE_ROUNDS, STAGE_ROUNDS, stageRound, START_HP, TICKS_PER_SECOND, MAX_COMBAT_TICKS, OVERTIME_TICKS } from '../game/config';
+import { COMMANDER_CARD_ROUND, POWER_CARD_ROUNDS, powerRoundsOf, WHEEL_RULES, POWER_TIERS, BASE_REWARD, baseReward, POOL_SIZE, CREEP_ROUND, MAX_INTEREST, stageOf, WIN_GOLD, isMonsterRound, REROLL_COST, roman, roundAt, roundLabel, STAGE_ONE_ROUNDS, STAGE_ROUNDS, stageRound, START_HP, TICKS_PER_SECOND, MAX_COMBAT_TICKS, OVERTIME_TICKS } from '../game/config';
 import { type AuraGrant, auraGrants, effectiveTier, fieldLeaders, fieldStats, heldBy, leadsOf } from '../game/inventory';
 import { cardItem, EQUIPMENT_GROUPS, giftDamage, isItemCard, ITEMS, plunderDamage, type ItemDef } from '../game/items';
 import { MIRROR } from '../game/mirror';
@@ -35,8 +37,8 @@ import { copiesOf, findCopies, mergeSize } from '../game/merge';
 import { MAX_ITEMS_PER_UNIT } from '../game/config';
 import { boardCount, commanderGold, freeSlotCount, heroCapOf, interest, interestOf, paydayGold, roundIncome, streakBonus, levelUpCost, xpToNext } from '../game/player';
 import { adaptiveType, attackInterval, type DamageType, type StatKey, type StatMod, type Stats } from '../game/stats';
-import { fieldedMistOrbs, orbTraits, playerTraitCounts, playerTraits, traitCounts, traitLevel, TRAITS, unitStats } from '../game/traits';
-import type { BotLevel, BoxPrize, GameState, Item, Player, PowerTier, Unit, UnitDef } from '../game/types';
+import { fieldedMistOrbs, MECHA_TEXT, orbTraits, playerTraitCounts, playerTraits, traitCounts, traitLevel, TRAITS, unitStats } from '../game/traits';
+import type { BotLevel, BoxPrize, GameState, Item, Player, PowerTier, Unit, UnitDef, WheelRule } from '../game/types';
 import { UNIT_BY_ID, UNITS, unitPrice } from '../game/units';
 import { portraitHtml } from './portraits';
 import { gloveIcon, itemIcon } from './itemIcons';
@@ -88,7 +90,17 @@ export function traitsPanelHtml(p: Player): string {
     .sort((a, b) => +b.active - +a.active || +a.bearer - +b.bearer || b.lvl - a.lvl || b.n - a.n)
     .map((e) => e.html)
     .join('');
-  return `<aside class="traits"><h3>Synergies</h3>${tiles || '<p class="traits-empty">Put heroes on the board to start one.</p>'}</aside>`;
+  // This match's random members (Dragonslayer's 1-gold and 5-gold), so they're known before buying one.
+  const onBoard = new Set(p.board.flatMap((u) => (u ? [u.defId] : [])));
+  const guests = (p.grants ?? [])
+    .map(
+      (g) =>
+        `<button class="trait-guest${onBoard.has(g.defId) ? ' owned' : ''}" data-unit-info="${g.defId}" title="${UNIT_BY_ID[g.defId].name} is ${TRAITS[g.trait].name} this match">` +
+        `${traitBadgeHtml(g.trait)}${portraitHtml(g.defId, 'tiny')}<span class="trait-guest-name">${UNIT_BY_ID[g.defId].name}</span><small>${UNIT_BY_ID[g.defId].tier}g</small></button>`,
+    )
+    .join('');
+  const guestHtml = guests ? `<div class="trait-guests"><small>This match</small>${guests}</div>` : '';
+  return `<aside class="traits"><h3>Synergies</h3>${tiles || '<p class="traits-empty">Put heroes on the board to start one.</p>'}${guestHtml}</aside>`;
 }
 
 type DescSource = { desc: string; values(): Record<string, string[]>; damage?: SkillDef['damage'] };
@@ -199,12 +211,12 @@ export function pickLevel(target: HTMLElement): boolean {
   return true;
 }
 
-type TraitCardOpts = { heading: 'h2' | 'h3'; compact?: boolean; dim?: boolean; bare?: boolean };
+type TraitCardOpts = { heading: 'h2' | 'h3'; compact?: boolean; dim?: boolean; bare?: boolean; season?: Season };
 
 // Title plus everything about a trait, measured against the player's units. Shared by the single-trait
 // popup (compact: current numbers only) and the galleries (every level) so they never drift apart.
 // With `dim`, units the player doesn't have are greyed out; bench ones sit in between.
-function traitCardHtml(traitId: string, p: Player, chosen: Record<string, string>, { heading, compact = false, dim = false, bare = false }: TraitCardOpts): string {
+function traitCardHtml(traitId: string, p: Player, chosen: Record<string, string>, { heading, compact = false, dim = false, bare = false, season = CURRENT_SEASON }: TraitCardOpts): string {
   const t = TRAITS[traitId];
   const n = playerTraitCounts(p)[traitId] ?? 0;
   const lvl = traitLevel(traitId, n);
@@ -219,6 +231,8 @@ function traitCardHtml(traitId: string, p: Player, chosen: Record<string, string
     : t.breakpoints
         .map((b, i) => `<button class="lv-pick ${bpClass(i)}" data-lv-pick="${i}" aria-pressed="${i === picked}" title="Show the numbers with ${b}">${b}</button>`)
         .join('');
+  // A match's random members (Dragonslayer's) join the list, tagged.
+  const granted = new Set((p.grants ?? []).filter((g) => g.trait === traitId).map((g) => g.defId));
   const tile = (u: UnitDef) => {
     const mine = Object.values(p.rewardUnit ?? {}).includes(u.id);
     const where = onBoard.has(u.id) ? 'board' : onBench.has(u.id) ? 'bench' : 'none';
@@ -227,17 +241,17 @@ function traitCardHtml(traitId: string, p: Player, chosen: Record<string, string
       // A bearer unit (e.g. a Plane Wanderer) links to the trait it carries, from its other cards.
       u.honorary && u.honorary.trait !== traitId ? bearerChipHtml(u.honorary, true) : '',
     ].join('');
-    const tag = where === 'bench' ? 'bench' : u.shop === false ? (mine ? 'yours' : 'not in shop') : '';
+    const tag = where === 'bench' ? 'bench' : u.shop === false ? (mine ? 'yours' : 'not in shop') : granted.has(u.id) ? 'this match' : '';
     return `<li class="tier-${u.tier}${dim ? ` at-${where}` : ''}${where === 'board' ? ' owned' : ''}" title="${u.name} · ${u.tier}g${where === 'board' ? ' · on your board' : where === 'bench' ? ' · on your bench' : ''}">
         <button class="unit-link" data-unit-info="${u.id}">${portraitHtml(u.id, 'unit-face')}<span class="unit-text"><span class="unit-name">${u.name}</span><span class="unit-sub"><b class="unit-cost">${u.tier}g</b>${tag ? `<small class="unit-tag">${tag}</small>` : ''}</span></span></button>
         <span class="unit-traits">${chips}</span>
       </li>`;
   };
   const byCost = (a: UnitDef, b: UnitDef) => a.tier - b.tier || a.name.localeCompare(b.name);
-  const members = UNITS.filter((u) => u.traits.includes(traitId)).sort(byCost);
+  const members = UNITS.filter((u) => (u.traits.includes(traitId) || granted.has(u.id)) && unitInSeason(u, season)).sort(byCost);
   const fielded = members.filter((u) => onBoard.has(u.id)).length;
   const units = members.map(tile).join('');
-  const bearers = UNITS.filter((u) => u.honorary?.trait === traitId).sort(byCost).map(tile).join('');
+  const bearers = UNITS.filter((u) => u.honorary?.trait === traitId && unitInSeason(u, season)).sort(byCost).map(tile).join('');
   const count = bare ? '' : next ? ` · ${n} / ${next}` : ` · ${n} · max`;
   const desc = compact ? descNowHtml(t, lvl) : descPickHtml(t, t.breakpoints.length);
   return `<${heading} class="trait-title"><span class="trait-icon">${traitBadgeHtml(t.id)}</span> ${t.name} <small>${t.kind}${count}</small></${heading}>
@@ -362,14 +376,14 @@ export function sideShopsHtml(p: Player): string {
 }
 
 // The pick for a Mist ware that needs one: one of your units (Mirror), or a faction / role (orbs).
-export function mistChoiceHtml(p: Player, slot: number): string {
+export function mistChoiceHtml(p: Player, slot: number, season: Season): string {
   const w = MIST_WARES[p.mistShop![slot]];
   const options =
     w.choose === 'unit'
       ? [...p.board, ...p.bench]
           .flatMap((u) => (u && UNIT_BY_ID[u.defId].shop !== false ? [u] : []))
           .map((u) => `<button class="chip" data-action="mistPick" data-choice="${u.uid}">${UNIT_BY_ID[u.defId].name} ${starsHtml(u)}</button>`)
-      : orbTraits(w.choose).map((t) => `<button class="chip" data-action="mistPick" data-choice="${t}">${traitBadgeHtml(t)} ${TRAITS[t].name}</button>`);
+      : orbTraits(season, w.choose).map((t) => `<button class="chip" data-action="mistPick" data-choice="${t}">${traitBadgeHtml(t)} ${TRAITS[t].name}</button>`);
   return modalHtml(
     'closeMistPick',
     'trait-popup',
@@ -480,8 +494,8 @@ const modalHtml = (closeAction: string, className: string, body: string, scrollK
   </div></div>`;
 
 // `live`: in a game, so show current numbers only and grey out the units the player doesn't have.
-export function traitDetailHtml(traitId: string, p: Player, chosen: Record<string, string>, live = true): string {
-  return modalHtml('closeTrait', 'trait-popup', traitCardHtml(traitId, p, chosen, { heading: 'h2', compact: live, dim: live }));
+export function traitDetailHtml(traitId: string, p: Player, chosen: Record<string, string>, live = true, season: Season = CURRENT_SEASON): string {
+  return modalHtml('closeTrait', 'trait-popup', traitCardHtml(traitId, p, chosen, { heading: 'h2', compact: live, dim: live, season }));
 }
 
 // Like a trait chip, for a unit that carries a trait's bonus without being a member.
@@ -497,25 +511,26 @@ export type GalleryTab = 'cards' | 'grid' | 'deck';
 
 // Every trait in the game: as cards (factions then roles), or as a role x faction grid
 // showing which units sit at each crossing.
-export function galleryHtml(p: Player, chosen: Record<string, string>, tab: GalleryTab = 'cards', tiers?: PowerTier[], cardTier: PowerTier = 'blue'): string {
+export function galleryHtml(p: Player, chosen: Record<string, string>, tab: GalleryTab = 'cards', tiers?: (PowerTier | null)[], cardTier: PowerTier = 'blue', wheel?: WheelRule, season: Season = CURRENT_SEASON): string {
   const label = { cards: 'Synergies', grid: 'Crossovers', deck: 'Cards' };
   const tabs = (['cards', 'grid', 'deck'] as const)
     .map((t) => `<button class="gallery-tab${t === tab ? ' on' : ''}" data-action="galleryTab" data-tab="${t}">${label[t]}</button>`)
     .join('');
   const body =
-    tab === 'grid' ? crossoverGridHtml(p)
-    : tab === 'deck' ? cardGalleryHtml(p, cardTier, tiers)
-    : traitJumpHtml() + gallerySection(p, chosen, 'faction', 'Factions', true) + gallerySection(p, chosen, 'role', 'Roles', true);
+    tab === 'grid' ? crossoverGridHtml(p, season)
+    : tab === 'deck' ? cardGalleryHtml(p, cardTier, tiers, wheel)
+    : traitJumpHtml(season) + gallerySection(p, chosen, 'faction', 'Factions', true, season) + gallerySection(p, chosen, 'role', 'Roles', true, season);
   // Each tab keeps its own scroll position.
   return modalHtml('closeGallery', 'gallery', `<h2>📖 Synergies</h2><nav class="gallery-tabs">${tabs}</nav>${body}`, `gallery-${tab}`);
 }
 
 // The Cards tab: every power card (each tier) and every commander card (both faces). The player's own are
 // marked: the power cards they hold, their commander's card, the commander card they took.
-function cardGalleryHtml(p: Player, shown: PowerTier, tiers?: PowerTier[]): string {
+function cardGalleryHtml(p: Player, shown: PowerTier, tiers?: (PowerTier | null)[], wheel?: WheelRule): string {
+  const rounds = powerRoundsOf(wheel);
   const tierName = (t: PowerTier) => `${t[0].toUpperCase()}${t.slice(1)}`;
   const plan = tiers?.length
-    ? `<p class="meta">This match: ${POWER_CARD_ROUNDS.map((r, i) => `${roundLabel(r)} <span class="tier-${tiers[i]} tier-text">★ ${tierName(tiers[i])}</span>`).join(' · ')}</p>`
+    ? `<p class="meta">This match: ${rounds.map((r, i) => { const t = tiers[i]; return t ? `${roundLabel(r)} <span class="tier-${t} tier-text">★ ${tierName(t)}</span>` : `${roundLabel(r)} commander card`; }).join(' · ')}</p>`
     : '';
   // One tier at a time (pills switch): every card offered at it, with that tier's numbers. A card offered at several
   // tiers shows under each (with its numeral); one offered at a single tier, only there (no numeral).
@@ -541,7 +556,7 @@ function cardGalleryHtml(p: Player, shown: PowerTier, tiers?: PowerTier[]): stri
     .map((c) => {
       const taken = p.commanderCard === c.id;
       const own = p.commander === c.id;
-      return `<article class="gallery-card card-entry${taken ? ' mine' : ''}">
+      return `<article class="gallery-card card-entry tier-gold${taken ? ' mine' : ''}">
         <h3 class="trait-title"><span class="commander-portrait">${commanderCardIcon(c.id)}</span><span>${c.card.name}${taken ? ' <small class="card-mine">Yours</small>' : ''}<br><small>${commanderIcon(c.id)} ${c.name}'s card${own ? ' · your commander' : ''}</small></span></h3>
         <p class="commander-text"><b>On ${c.name}:</b> ${c.card.selfDesc}</p>
         <p class="commander-text"><b>On another commander:</b> ${c.card.otherDesc ?? c.desc}</p>
@@ -549,12 +564,12 @@ function cardGalleryHtml(p: Player, shown: PowerTier, tiers?: PowerTier[]): stri
     })
     .join('');
   return `<h3 class="gallery-section">Power cards</h3>
-    <p class="meta">Picked on ${POWER_CARD_ROUNDS.map(roundLabel).join(' and ')}, from the tier the match rolled for that round. A card offered at several tiers is stronger at each (I, II, III).</p>
+    <p class="meta">Picked on ${rounds.map(roundLabel).join(', ')} (I-2 is the commander card instead when the wheel lands on Commander), from the tier the match rolled for that round. A card offered at several tiers is stronger at each (I, II, III).</p>
     ${plan}
     <nav class="card-tier-pills">${pills}</nav>
     ${power}
     <h3 class="gallery-section">Commander cards</h3>
-    <p class="meta">Picked on ${roundLabel(COMMANDER_CARD_ROUND)}. Your own commander's card upgrades its power; another's lends you that power.</p>
+    <p class="meta">Picked on ${roundLabel(COMMANDER_CARD_ROUND)}, only when the wheel lands on Commander. Commander cards count as gold cards. Your own commander's card upgrades its power; another's lends you that power.</p>
     <div class="gallery-grid">${commander}</div>`;
 }
 
@@ -576,7 +591,7 @@ export const DIFFICULTIES: { id: BotLevel; label: string; hint: string }[] = [
   { id: 'normal', label: 'Normal', hint: 'Bots build toward traits and star-ups, put tanks in front and manage their gold.' },
 ];
 
-export function homeHtml(difficulty: BotLevel = 'normal'): string {
+export function homeHtml(difficulty: BotLevel = 'normal', season: Season = CURRENT_SEASON): string {
   const picks = DIFFICULTIES.map(
     (d) => `<button class="difficulty-btn${d.id === difficulty ? ' on' : ''}" data-action="difficulty" data-level="${d.id}">${d.label}</button>`,
   ).join('');
@@ -588,6 +603,10 @@ export function homeHtml(difficulty: BotLevel = 'normal'): string {
         <div class="difficulty-picks">${picks}</div>
         <p class="difficulty-hint">${DIFFICULTIES.find((d) => d.id === difficulty)!.hint}</p>
       </div>
+      <div class="difficulty">
+        <small>Season</small>
+        <div class="difficulty-picks">${SEASONS.map((s) => `<button class="difficulty-btn${s === season ? ' on' : ''}" data-action="matchSeason" data-season="${s}" aria-pressed="${s === season}">Season ${s}</button>`).join('')}</div>
+      </div>
       <button class="primary home-btn" data-action="play">▶ Play</button>
       <button class="home-btn" data-action="openGallery">📖 Gallery</button>
       <button class="home-btn" data-action="openBuilder">🧩 Team Builder</button>
@@ -596,28 +615,35 @@ export function homeHtml(difficulty: BotLevel = 'normal'): string {
 }
 
 // `p` is a blank player: trait cards and unit popups need one, but nothing is on its board.
-export function homeGalleryHtml(p: Player, tab: HomeTab, cardTier: PowerTier = 'blue'): string {
+// Heroes, Synergies and Crossovers show one season at a time (seasons.ts), picked by the season pills.
+export function homeGalleryHtml(p: Player, tab: HomeTab, cardTier: PowerTier = 'blue', season: Season = CURRENT_SEASON): string {
   const tabs = HOME_TABS.map((t) => `<button class="gallery-tab${t.id === tab ? ' on' : ''}" data-action="homeTab" data-tab="${t.id}">${t.label}</button>`).join('');
+  const seasonal = tab === 'heroes' || tab === 'synergies' || tab === 'crossovers';
+  const pills = seasonal
+    ? `<nav class="card-tier-pills">${SEASONS.map((s) => `<button class="card-tier-pill season-pill${s === season ? ' on' : ''}" data-action="season" data-season="${s}" aria-pressed="${s === season}">Season ${s}</button>`).join('')}</nav>`
+    : '';
   const body =
-    tab === 'heroes' ? heroGalleryHtml()
+    tab === 'heroes' ? heroGalleryHtml(season)
     : tab === 'commanders' ? commanderGalleryHtml()
     : tab === 'cards' ? cardGalleryHtml(p, cardTier)
     : tab === 'items' ? itemGalleryHtml()
-    : tab === 'crossovers' ? crossoverGridHtml(p)
-    : traitJumpHtml() + gallerySection(p, {}, 'faction', 'Factions') + gallerySection(p, {}, 'role', 'Roles');
-  return `<div class="dialog gallery home-gallery" data-keep-scroll="home-${tab}">
+    : tab === 'crossovers' ? crossoverGridHtml(p, season)
+    : traitJumpHtml(season) + gallerySection(p, {}, 'faction', 'Factions', false, season) + gallerySection(p, {}, 'role', 'Roles', false, season);
+  return `<div class="dialog gallery home-gallery" data-keep-scroll="home-${tab}${seasonal ? `-s${season}` : ''}">
     <div class="home-gallery-head">
       <button data-action="home">← Back</button>
       <h2>📖 Gallery</h2>
     </div>
     <nav class="gallery-tabs">${tabs}</nav>
+    ${pills}
     ${body}
   </div>`;
 }
 
 // Every hero a player can own, by cost; then the ones only handed out.
-function heroGalleryHtml(): string {
-  const heroes = UNITS.filter((u) => !u.summon && !u.monster && !u.piece).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
+function heroGalleryHtml(season: Season): string {
+  const heroes = UNITS.filter((u) => !u.summon && !u.monster && !u.piece && unitInSeason(u, season)).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
+  if (!heroes.length) return '<p class="meta">No heroes in this season yet.</p>';
   const card = (u: UnitDef) =>
     `<button class="hero-card tier-${u.tier}" data-unit-info="${u.id}">
       ${portraitHtml(u.id, 'big')}
@@ -640,6 +666,11 @@ function heroGalleryHtml(): string {
 
 // Tables the UI adds under a glossary term's body (they need trait badges, which the game layer can't draw).
 export const TERM_TABLES: Record<string, () => string> = {
+  // Titan: the effect each mecha gives the super mecha.
+  supermecha: () =>
+    Object.entries(MECHA_TEXT)
+      .map(([id, { name, desc }]) => `<tr><td>${UNIT_BY_ID[id] ? portraitHtml(id, 'unit-face') : ''} <b>${name}</b></td><td>${desc}</td></tr>`)
+      .join(''),
   // Freya: what blessing each role adds at its 2/4/6, and who gets it.
   specialBonus: () =>
     Object.entries(FREYA.enhance.traits)
@@ -655,13 +686,15 @@ export const TERM_TABLES: Record<string, () => string> = {
 
 // A commander's glossary term (the underlined links in its texts), over whatever text opened it.
 export function termPopupHtml(id: string): string {
-  const t = TERMS[id];
+  // A commander's term, or a synergy's (shown with its badge).
+  const owner = TERMS[id] ? null : Object.values(TRAITS).find((tr) => tr.terms?.[id]);
+  const t = TERMS[id] ?? owner?.terms?.[id];
   if (!t) return '';
   const table = TERM_TABLES[id]?.();
   return modalHtml(
     'closeTerm',
     'term-popup',
-    `<h2 class="trait-title">${t.icon} ${t.title}</h2>
+    `<h2 class="trait-title">${owner ? `<span class="trait-icon">${traitBadgeHtml(owner.id)}</span>` : t.icon} ${t.title}</h2>
     <div class="term-body">${t.body}</div>
     ${table ? `<table class="bonus-table"><tbody>${table}</tbody></table>` : ''}`,
   );
@@ -760,29 +793,33 @@ const traitInk = (id: string) => {
 };
 
 // `dim` is the in-game gallery (fade units you don't own); without it there's no game, so cards are bare.
-function gallerySection(p: Player, chosen: Record<string, string>, kind: 'faction' | 'role', title: string, dim = false): string {
-  const traits = Object.values(TRAITS).filter((t) => t.kind === kind);
+function gallerySection(p: Player, chosen: Record<string, string>, kind: 'faction' | 'role', title: string, dim = false, season: Season = CURRENT_SEASON): string {
+  const traits = Object.values(TRAITS).filter((t) => t.kind === kind && traitInSeason(t, season));
+  if (!traits.length) return '';
   const cards = traits
-    .map((t) => `<article class="gallery-card trait-card" id="gtrait-${t.id}" style="--trait:${traitInk(t.id)}">${traitCardHtml(t.id, p, chosen, { heading: 'h3', dim, bare: !dim })}</article>`)
+    .map((t) => `<article class="gallery-card trait-card" id="gtrait-${t.id}" style="--trait:${traitInk(t.id)}">${traitCardHtml(t.id, p, chosen, { heading: 'h3', dim, bare: !dim, season })}</article>`)
     .join('');
   return `<h3 class="gallery-section">${title} <small>${traits.length}</small></h3><div class="trait-gallery">${cards}</div>`;
 }
 
 // Every trait as a badge link, jumping to its card further down.
-function traitJumpHtml(): string {
+function traitJumpHtml(season: Season = CURRENT_SEASON): string {
   const links = (kind: 'faction' | 'role') =>
     Object.values(TRAITS)
-      .filter((t) => t.kind === kind)
+      .filter((t) => t.kind === kind && traitInSeason(t, season))
       .map((t) => `<a class="trait-jump-link" href="#gtrait-${t.id}" style="--trait:${traitInk(t.id)}">${traitBadgeHtml(t.id)}<span>${t.name}</span></a>`)
       .join('');
-  return `<nav class="trait-jump" aria-label="Jump to a synergy"><div>${links('faction')}</div><div>${links('role')}</div></nav>`;
+  const rows = (['faction', 'role'] as const).map(links).filter(Boolean);
+  return `<nav class="trait-jump" aria-label="Jump to a synergy">${rows.map((r) => `<div>${r}</div>`).join('')}</nav>`;
 }
 
 // Roles down the side, factions across the top, plus a "none" row and column. A unit with
 // two roles shows up in both rows.
-function crossoverGridHtml(p: Player): string {
+function crossoverGridHtml(p: Player, season: Season = CURRENT_SEASON): string {
   const owned = new Set(p.board.flatMap((u) => (u ? [u.defId] : [])));
-  const ids = (kind: 'faction' | 'role') => Object.values(TRAITS).filter((t) => t.kind === kind).map((t) => t.id);
+  const ids = (kind: 'faction' | 'role') => Object.values(TRAITS).filter((t) => t.kind === kind && traitInSeason(t, season)).map((t) => t.id);
+  const heroes = UNITS.filter((u) => !u.summon && unitInSeason(u, season));
+  if (!heroes.length) return '<p class="meta">No heroes in this season yet.</p>';
   const factions = [...ids('faction'), null];
   // A bearer sits in the column of the trait it carries (e.g. Plane Wanderers under Necromancer).
   const traitsOf = (u: UnitDef) => [...u.traits, ...(u.honorary ? [u.honorary.trait] : [])];
@@ -792,14 +829,14 @@ function crossoverGridHtml(p: Player): string {
   for (const r of ids('role')) {
     if (roles.includes(r)) continue;
     roles.push(r);
-    const partners = UNITS.filter((u) => !u.summon && rolesOf(u).length === 2 && rolesOf(u).includes(r)).map((u) => rolesOf(u).find((x) => x !== r)!);
+    const partners = heroes.filter((u) => rolesOf(u).length === 2 && rolesOf(u).includes(r)).map((u) => rolesOf(u).find((x) => x !== r)!);
     for (const q of partners) if (!roles.includes(q)) roles.push(q);
   }
   roles.push(null);
   const has = (traits: string[], id: string | null, kind: 'faction' | 'role') =>
     id === null ? !traits.some((t) => TRAITS[t].kind === kind) : traits.includes(id);
   const unitsAt = (role: string | null, faction: string | null) =>
-    UNITS.filter((u) => !u.summon && has(traitsOf(u), role, 'role') && has(traitsOf(u), faction, 'faction')).sort(
+    heroes.filter((u) => has(traitsOf(u), role, 'role') && has(traitsOf(u), faction, 'faction')).sort(
       (a, b) => a.tier - b.tier || a.name.localeCompare(b.name),
     );
   // How many heroes a row or column holds (a two-role hero counts in each of its rows).
@@ -1227,18 +1264,19 @@ const HUD_ICONS = {
 };
 
 // A power card round's star, colored by the tier this match rolled for it.
-function powerStar(round: number, tiers: PowerTier[] | undefined): string {
-  const t = tiers?.[POWER_CARD_ROUNDS.indexOf(round)];
+function powerStar(round: number, tiers: (PowerTier | null)[] | undefined, rounds: readonly number[] = POWER_CARD_ROUNDS): string {
+  const t = tiers?.[rounds.indexOf(round)];
   return t ? `<span class="power-star tier-${t}">★</span>` : '';
 }
-const powerTitle = (round: number, tiers: PowerTier[] | undefined) => {
-  const t = tiers?.[POWER_CARD_ROUNDS.indexOf(round)];
+const powerTitle = (round: number, tiers: (PowerTier | null)[] | undefined, rounds: readonly number[] = POWER_CARD_ROUNDS) => {
+  const t = tiers?.[rounds.indexOf(round)];
   return t ? ` · ${t[0].toUpperCase()}${t.slice(1)} power card` : '';
 };
 
 // `box`: the Box round is under way (after the stage's last fight).
 // The HUD's centre: the round pill, the timer bar and the arrow that shows/hides the round icons beneath.
-function stageLegendHtml(round: number, tiers: PowerTier[] | undefined, box: boolean, fightTick: number | null, open: boolean): string {
+function stageLegendHtml(round: number, tiers: (PowerTier | null)[] | undefined, box: boolean, fightTick: number | null, open: boolean, wheel?: WheelRule): string {
+  const rounds = powerRoundsOf(wheel);
   const { stage } = stageRound(round);
   const count = stage === 1 ? STAGE_ONE_ROUNDS : STAGE_ROUNDS;
   const icons = Array.from({ length: count }, (_, i) => {
@@ -1246,7 +1284,7 @@ function stageLegendHtml(round: number, tiers: PowerTier[] | undefined, box: boo
     const kind = isMonsterRound(r) ? 'monster' : 'fight';
     const what = r === CREEP_ROUND ? 'Creeps: they drop a basic item pick' : kind === 'monster' ? 'Monsters: equipment, win or lose' : 'Fight another player';
     const state = r < round || (r === round && box) ? 'past' : r === round ? 'current' : 'ahead';
-    return `<span class="legend-round ${state}" title="${roundLabel(r)} · ${what}${powerTitle(r, tiers)}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ROUND_ICONS[kind]}</svg>${powerStar(r, tiers)}</span>`;
+    return `<span class="legend-round ${state}" title="${roundLabel(r)} · ${what}${powerTitle(r, tiers, rounds)}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ROUND_ICONS[kind]}</svg>${powerStar(r, tiers, rounds)}</span>`;
   }).concat(
     // After the stage's last fight: the Box round.
     `<span class="legend-round box ${box ? 'current' : 'ahead'}" title="Box round, after ${roundLabel(roundAt(stage, count))} · everyone takes a prize, lowest HP first"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ROUND_ICONS.box}</svg></span>`,
@@ -1296,9 +1334,10 @@ export function hudHtml(state: GameState, p: Player, opponentName: string | null
         <svg viewBox="0 0 24 24" aria-hidden="true">${HUD_ICONS.hero}</svg>
         <span><small>Heroes${warn ? ` <span class="hud-warn">· ${warn}</span>` : ''}</small><b>${count}<i>/${cap}</i>${extra ? `<em>+${extra}</em>` : ''}</b></span>
       </div>
+      ${state.wheel ? `<div class="hud-chip hud-wheel" title="This match's wheel: ${WHEEL_FACES[state.wheel].desc}"><span class="wheel-dot" style="background:${WHEEL_FACES[state.wheel].color}" aria-hidden="true">${svgImg(WHEEL_SVGS[state.wheel])}</span><span><small>Wheel</small><b>${WHEEL_FACES[state.wheel].name}</b></span></div>` : ''}
       ${p.orbs.length ? `<div class="hud-chip hud-orbs" title="Magic Orb ready: put it on a hero in the Equipment panel">🔮<b>${p.orbs.length}</b></div>` : ''}
     </div>
-    ${stageLegendHtml(state.round, state.powerTiers, !!state.box, fightTick, legendOpen)}
+    ${stageLegendHtml(state.round, state.powerTiers, !!state.box, fightTick, legendOpen, state.wheel)}
     <div class="hud-side hud-right">
       ${opponentName ? `<div class="hud-chip vs" title="Fighting"><span><small>Fighting</small><b>${opponentName}</b></span></div>` : ''}
       ${streakHtml(p.streak ?? 0)}
@@ -1340,92 +1379,109 @@ export function unitDetailHtml(p: Player, uid: number, chosen: Record<string, st
     const grant = ITEMS[it.id].grantsMembership;
     return grant && effectiveTier(it, levels) ? [grant] : [];
   });
+  // Traits as big rows: badge, then name. Bearer (honorary) and leader titles follow.
+  const traitRow = (trait: string, badge: string, name: string, title = '') =>
+    `<button class="detail-trait" data-trait="${trait}"${title ? ` title="${title}"` : ''}><span class="detail-trait-badge">${badge}</span><span>${name}</span></button>`;
   const traits = [
-    ...def.traits.map((id) => `<button class="chip" data-trait="${id}">${traitBadgeHtml(id)} ${TRAITS[id].name}</button>`),
-    ...[...honorary, ...(def.honorary ? [def.honorary] : [])].map(
-      (g) => `<button class="chip" data-trait="${g.trait}" title="Gets the bonuses, doesn't count">${bearerBadgeHtml(g.trait)} ${TRAITS[g.trait].name} bearer</button>`,
-    ),
-    ...(area === 'board' ? leadsOf(p, levels, uid) : []).map(
-      (id) => `<button class="chip" data-trait="${id}">${leaderBadgeHtml(id)} ${TRAITS[id].leader!.title}</button>`,
-    ),
+    ...def.traits.map((id) => traitRow(id, traitBadgeHtml(id), TRAITS[id].name)),
+    ...[...honorary, ...(def.honorary ? [def.honorary] : [])].map((g) => traitRow(g.trait, bearerBadgeHtml(g.trait), `${TRAITS[g.trait].name} <small>bearer</small>`, "Gets the bonuses, doesn't count")),
+    ...(area === 'board' ? leadsOf(p, levels, uid) : []).map((id) => traitRow(id, leaderBadgeHtml(id), TRAITS[id].leader!.title)),
   ].join('');
 
-  return `<section class="unit-detail tier-${def.tier}" aria-label="${def.name} details">
-    <button class="close" data-action="closeUnit" aria-label="Close" title="Close">×</button>
-    <div class="detail-head">${portraitHtml(def.id, 'big')}<div class="detail-title">
-      <h3>${isChosen(chosen, def.id) ? '<span title="Chosen">👑</span> ' : ''}${def.name} <span class="unit-star">${starsHtml(u)}</span></h3>
-      <p class="detail-tags"><span class="detail-cost" title="${def.tier}-cost hero">${def.tier}g</span>${position.split(' · ').map((t) => `<span>${t}</span>`).join('')}${area === 'bench' ? '<span class="detail-bench">On bench</span>' : ''}</p>
-    </div></div>
-    ${traits ? `<div class="chips">${traits}</div>` : ''}
-    ${markKinds(p)
-      .map((k) =>
-        markedUid(p, k) === uid
-          ? `<p class="orb-line">${MARKS[k].icon} ${MARKS[k].name}</p>`
-          : (k === 'halo' || k === 'halo2') && autoHalo(p) === uid
-          ? ''
-          : `<button class="orb-use" data-action="mark" data-kind="${k}" data-unit="${uid}">${MARKS[k].icon} ${MARKS[k].action}</button>`,
-      )
-      .join('')}
-    ${scoutButtonHtml(p, uid)}
-    ${duelLineHtml(p, u, area === 'board' && cell === powersOf(p).duel?.cell)}
-    ${autoHalo(p) === uid ? `<p class="orb-line">${MARKS.halo.icon} Protected: the hero with the most items</p>` : ''}
-    ${p.orb?.defId === def.id ? `<p class="orb-line">🔮 Magic Orb: +1 ${TRAITS[p.orb.trait].name}${area === 'bench' ? ' (when fielded)' : ''}</p>` : ''}
-    ${p.twilight?.trait && p.twilight.holder === uid ? `<p class="orb-line twilight-line">🌗 Twilight Blessing: +1 ${TRAITS[p.twilight.trait].name}${area === 'bench' ? ' (when fielded)' : ''}</p>` : ''}
-    ${(p.mistOrbs ?? [])
+  // Armor and magic resist also show how much damage they cut.
+  const cut = (n: number) => `${Math.round((1 - defenseMult(n)) * 100)}%`;
+  const defStat = (icon: string, label: string, key: 'armor' | 'mr') => {
+    const diff = s[key] - base[key];
+    const bonus = Math.abs(diff) > 1e-9 ? ` (${diff > 0 ? '+' : ''}${fmt(diff)} from bonuses)` : '';
+    return `<span class="stat-cell${bonus ? (diff > 0 ? ' up' : ' down') : ''}" title="${label}: ${fmt(s[key])}, cuts ${key === 'armor' ? 'physical' : 'magic'} damage by ${cut(s[key])}${bonus}"><b><i aria-hidden="true">${icon}</i>${fmt(s[key])}<span class="stat-pct">(${cut(s[key])})</span>${bonus ? `<em aria-hidden="true">${diff > 0 ? '▲' : '▼'}</em>` : ''}</b></span>`;
+  };
+  const speedUp = attackInterval(s) !== attackInterval(base);
+  const extras = [
+    optStat('🔋', 'Mana regen', 'manaRegen', (n) => `${fmt(n)}/s`, 'Regen'),
+    optStat('💥', 'Damage amp', 'damageAmp', pctS, 'Dmg amp'),
+    optStat('🔻', 'Damage taken', 'damageTaken', pctS, 'Dmg taken'),
+    optStat('🔨', 'Armor shred', 'armorShred', undefined, 'Shred'),
+    optStat('🌀', 'Magic pen', 'magicPen', pctS, 'M. pen'),
+    optStat('🗡️', 'Armor pen', 'armorPen', pctS, 'A. pen'),
+    optStat('🎲', 'Crit chance', 'critChance', pctS, 'Crit'),
+    s.critChance ? stat('💢', 'Crit damage', 'critDamage', pctS, 'Crit dmg') : '',
+    optStat('📜', 'Skill damage', 'skillAmp', pctS, 'Skill dmg'),
+    optStat('👊', 'Basic attack damage', 'basicAmp', pctS, 'Basic dmg'),
+    optStat('🔁', 'Hit-again chance', 'hitAgain', pctS, 'Hit again'),
+    optStat('🔰', 'Starting shield (of max HP)', 'startShield', pctS, 'Shield'),
+    optStat('❣️', 'Lifesteal', 'lifesteal', pctS),
+    optStat('💞', 'Spell lifesteal', 'spellLifesteal', pctS, 'Spell vamp'),
+  ].join('');
+  const hpUp = s.hp - base.hp;
+  const front = def.range <= 1;
+  const price = unitPrice(u.defId) * copiesOf(u);
+  const notes = [
+    ...markKinds(p).map((k) =>
+      markedUid(p, k) === uid
+        ? `<p class="orb-line">${MARKS[k].icon} ${MARKS[k].name}</p>`
+        : (k === 'halo' || k === 'halo2') && autoHalo(p) === uid
+        ? ''
+        : `<button class="orb-use" data-action="mark" data-kind="${k}" data-unit="${uid}">${MARKS[k].icon} ${MARKS[k].action}</button>`,
+    ),
+    scoutButtonHtml(p, uid),
+    duelLineHtml(p, u, area === 'board' && cell === powersOf(p).duel?.cell),
+    autoHalo(p) === uid ? `<p class="orb-line">${MARKS.halo.icon} Protected: the hero with the most items</p>` : '',
+    p.orb?.defId === def.id ? `<p class="orb-line">🔮 Magic Orb: +1 ${TRAITS[p.orb.trait].name}${area === 'bench' ? ' (when fielded)' : ''}</p>` : '',
+    p.twilight?.trait && p.twilight.holder === uid ? `<p class="orb-line twilight-line">🌗 Twilight Blessing: +1 ${TRAITS[p.twilight.trait].name}${area === 'bench' ? ' (when fielded)' : ''}</p>` : '',
+    ...(p.mistOrbs ?? [])
       .filter((o) => o.holder === uid)
       .map(
         (o) => `<p class="orb-line">${traitBadgeHtml(o.trait)} ${orbName(o.trait)}: +1 ${TRAITS[o.trait].name}${area === 'bench' ? ' (when fielded)' : ''}
           <button class="chip" data-action="unequipMistOrb" data-orb="${o.uid}" title="Back to the inventory">✕</button></p>`,
-      )
-      .join('')}
-    <div class="stat-grid">
-      ${stat('❤️', 'HP', 'hp')}
-      ${stat('🗡️', 'Attack', 'atk', undefined, 'Attack')}
-      ${stat('✨', 'Magic attack', 'ap', undefined, 'Magic')}
-      <span class="stat-cell${attackInterval(s) !== attackInterval(base) ? ' up' : ''}" title="Attack speed: ${perSec(attackInterval(s))} attacks a second${attackInterval(s) !== attackInterval(base) ? ` (+${fmt((s.attackSpeed - base.attackSpeed) * 100)}% from bonuses)` : ''}"><b><i aria-hidden="true">⚡</i>${perSec(attackInterval(s))}${
-        attackInterval(s) !== attackInterval(base) ? '<em aria-hidden="true">▲</em>' : ''
-      }</b><small>Atk/s</small></span>
-      ${stat('🎯', 'Range', 'range')}
-      ${stat('🛡️', 'Armor', 'armor')}
-      ${stat('💠', 'Magic resist', 'mr', undefined, 'M. resist')}
-      ${stat('💧', 'Mana', 'maxMana')}
-      ${optStat('🔋', 'Mana regen', 'manaRegen', (n) => `${fmt(n)}/s`, 'Regen')}
-      ${optStat('💥', 'Damage amp', 'damageAmp', pctS, 'Dmg amp')}
-      ${optStat('🔻', 'Damage taken', 'damageTaken', pctS, 'Dmg taken')}
-      ${optStat('🔨', 'Armor shred', 'armorShred', undefined, 'Shred')}
-      ${optStat('🌀', 'Magic pen', 'magicPen', pctS, 'M. pen')}
-      ${optStat('🗡️', 'Armor pen', 'armorPen', pctS, 'A. pen')}
-      ${optStat('🎲', 'Crit chance', 'critChance', pctS, 'Crit')}
-      ${s.critChance ? stat('💢', 'Crit damage', 'critDamage', pctS, 'Crit dmg') : ''}
-      ${optStat('📜', 'Skill damage', 'skillAmp', pctS, 'Skill dmg')}
-      ${optStat('👊', 'Basic attack damage', 'basicAmp', pctS, 'Basic dmg')}
-      ${optStat('🔁', 'Hit-again chance', 'hitAgain', pctS, 'Hit again')}
-      ${optStat('🔰', 'Starting shield (of max HP)', 'startShield', pctS, 'Shield')}
-      ${optStat('❣️', 'Lifesteal', 'lifesteal', pctS)}
-      ${optStat('💞', 'Spell lifesteal', 'spellLifesteal', pctS, 'Spell vamp')}
-      ${optStat('⚔️', `Masterstroke: every ${WEAPON_MASTER.every}rd basic attack deals this much more, ignores ${Math.round(s.masterPen * 100)}% of armor and magic resist, and heals ${Math.round(s.masterSteal * 100)}% of its damage`, 'masterstroke', pctS, 'Mastery')}
-    </div>
-    <div class="detail-kit">
-      <div class="kit-part"><small>Skill</small>
-        <button class="skill-btn${skillOpen ? ' on' : ''}" data-action="toggleSkill" aria-expanded="${skillOpen}" title="${def.skill ? SKILLS[def.skill].name : 'Skill'}: click for details">${skillIcon(def.skill)}</button>
+      ),
+    u.turretFrom !== undefined ? `<p class="commander-text">🗼 <b>Turret:</b> never moves in a fight. ${u.star < 3 ? `Next star on round ${roundLabel(u.turretFrom + TURRET_OF_GUARDIANS.starRounds * u.star)}.` : 'At its highest star.'}</p>` : '',
+    u.signature ? `<p class="commander-text">🏅 <b>Hero card:</b> permanently has ${SIGNATURE.atk * 100}% more hybrid attack and ${SIGNATURE.hp * 100}% more max HP (included above).</p>` : '',
+    u.merc ? `<p class="commander-text">💼 <b>Rogue Mercenary:</b> permanently deals ${ROGUE_MERCENARY.damage * 100}% more damage and has ${ROGUE_MERCENARY.hp} more max HP (included above). It stays through merges.</p>` : '',
+  ].join('');
+
+  // It covers the players list in the right column; the sell bar hangs off its bottom edge.
+  return `<section class="unit-detail tier-${def.tier}" aria-label="${def.name} details">
+    <div class="detail-scroll">
+      <button class="close" data-action="closeUnit" aria-label="Close" title="Close (Esc)">×</button>
+      <div class="detail-head">${portraitHtml(def.id, 'big')}<div class="detail-title">
+        <h3>${isChosen(chosen, def.id) ? '<span title="Chosen">👑</span> ' : ''}${def.name}</h3>
+        <p class="detail-tags"><span class="unit-star">${starsHtml(u)}</span><span class="detail-cost" title="${def.tier}-cost hero">${def.tier}g</span>${area === 'bench' ? '<span class="detail-bench">On bench</span>' : ''}</p>
+      </div></div>
+      <div class="detail-bars">
+        <div class="detail-bar hp${hpUp > 1e-9 ? ' up' : ''}" title="HP: ${fmt(s.hp)}${hpUp > 1e-9 ? ` (+${fmt(hpUp)} from bonuses)` : ''}"><span style="width:100%"></span><b>${fmt(s.hp)}/${fmt(s.hp)}</b></div>
+        <div class="detail-bar mana" title="Mana: starts empty; the skill casts when it is full"><span style="width:0%"></span><b>0/${fmt(s.maxMana)}</b></div>
       </div>
-      <div class="kit-part kit-items"><small>Items</small><div class="kit-slots">${detailSlots(p, uid, levels)}</div></div>
+      <p class="detail-row" title="${position}"><svg class="row-glyph ${front ? 'front' : 'back'}" viewBox="0 0 30 20" aria-hidden="true"><circle cx="10" cy="5" r="3.6"/><circle cx="20" cy="5" r="3.6"/><circle cx="5" cy="15" r="3.6"/><circle cx="15" cy="15" r="3.6"/><circle cx="25" cy="15" r="3.6"/></svg><span>${front ? 'Front Row' : 'Back Row'}</span><small>${def.attackType ?? 'physical'}</small></p>
+      <div class="detail-sec stat-grid">
+        ${stat('🗡️', 'Attack', 'atk')}
+        ${stat('✨', 'Magic attack', 'ap')}
+        ${defStat('🛡️', 'Armor', 'armor')}
+        ${defStat('💠', 'Magic resist', 'mr')}
+        <span class="stat-cell${speedUp ? ' up' : ''}" title="Attack speed: ${perSec(attackInterval(s))} attacks a second${speedUp ? ` (+${fmt((s.attackSpeed - base.attackSpeed) * 100)}% from bonuses)` : ''}"><b><i aria-hidden="true">⚡</i>${perSec(attackInterval(s))}${speedUp ? '<em aria-hidden="true">▲</em>' : ''}</b></span>
+        ${stat('🎯', 'Range', 'range')}
+      </div>
+      ${extras ? `<div class="stat-grid extra">${extras}</div>` : ''}
+      ${traits ? `<div class="detail-sec detail-traits">${traits}</div>` : ''}
+      <div class="detail-sec">
+        <button class="detail-skill${skillOpen ? ' on' : ''}" data-action="toggleSkill" aria-expanded="${skillOpen}" title="Click for details"><span class="detail-skill-icon">${skillIcon(def.skill)}</span><span>${def.skill ? SKILLS[def.skill].name : 'Basic attacks'}</span></button>
+        ${skillOpen ? `<div class="skill-pop">${skillHtml(def.skill, u.star, s, def.attackType ?? 'physical')}</div>` : ''}
+      </div>
+      <div class="detail-sec detail-equip">
+        <p class="detail-equip-head">Equipment</p>
+        <div class="kit-slots">${detailSlots(p, uid, levels)}</div>
+      </div>
+      ${notes.trim() ? `<div class="detail-sec detail-notes">${notes}</div>` : ''}
     </div>
-    ${skillOpen ? `<div class="skill-pop">${skillHtml(def.skill, u.star, s, def.attackType ?? 'physical')}</div>` : ''}
-    ${u.turretFrom !== undefined ? `<p class="commander-text">🗼 <b>Turret:</b> never moves in a fight. ${u.star < 3 ? `Next star on round ${roundLabel(u.turretFrom + TURRET_OF_GUARDIANS.starRounds * u.star)}.` : 'At its highest star.'}</p>` : ''}
-    ${u.signature ? `<p class="commander-text">🏅 <b>Hero card:</b> permanently has ${SIGNATURE.atk * 100}% more hybrid attack and ${SIGNATURE.hp * 100}% more max HP (included above).</p>` : ''}
-    ${u.merc ? `<p class="commander-text">💼 <b>Rogue Mercenary:</b> permanently deals ${ROGUE_MERCENARY.damage * 100}% more damage and has ${ROGUE_MERCENARY.hp} more max HP (included above). It stays through merges.</p>` : ''}
-    <button class="unit-sell" data-action="sellUnit" data-uid="${u.uid}">Sell for <b>${unitPrice(u.defId) * copiesOf(u)}g</b></button>
-    <p class="detail-tip">Click any board or bench cell to move it there.</p>
+    <button class="unit-sell" data-action="sellUnit" data-uid="${u.uid}" aria-label="Sell for ${price} gold" title="Sell (R)"><kbd>R</kbd><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7zm4 2v8h1.6v-8zm2.4 0v8H14v-8z"/></svg><span class="sell-price"><span class="sell-coin" aria-hidden="true"></span><b>${price}</b></span></button>
   </section>`;
 }
 
 // Choose which trait a Magic Orb boosts through this unit type, with the count it would give.
-export function orbChoiceHtml(p: Player, uid: number): string {
+export function orbChoiceHtml(p: Player, uid: number, season: Season): string {
   const unit = [...p.board, ...p.bench].find((u) => u?.uid === uid)!;
   const def = UNIT_BY_ID[unit.defId];
   const before = playerTraitCounts(p);
-  const rows = orbOptions(p.orbs[0], def.id)
+  const rows = orbOptions(p.orbs[0], def.id, season)
     .map((id) => {
       const t = TRAITS[id];
       const after = traitCounts(p.board, { defId: def.id, trait: id }, fieldedMistOrbs(p))[id] ?? 0;
@@ -1617,6 +1673,35 @@ export function itemDetailHtml(p: Player, uid: number, actions: boolean, chosen:
 // The pick at the start of the game. It can't be dismissed: every player needs a commander.
 // The start-of-game pick: a roster of small tiles on the left (click to look), the one looked at in full
 // on the right with its Choose button. Nothing folds, so the grid never shifts.
+// The wheel, after the commander pick: it spins onto the match's power card rule, then Start closes it.
+export const WHEEL_FACES: Record<WheelRule, { name: string; desc: string; color: string }> = {
+  gold: { name: 'All Gold', color: '#b8892a', desc: 'Every power card is gold (III), on I-2, II-3 and III-3.' },
+  economic: { name: 'Economy', color: '#2f8a55', desc: 'Every power card is gold (III) and an economic card, on I-2, II-3 and III-3.' },
+  commander: { name: 'Commander', color: '#6a4fc4', desc: 'I-2 is the commander card pick. Power cards come on II-3 and III-3.' },
+  blessing1: { name: 'Blessing I', color: '#2f78b8', desc: 'I-2 deals only Badges (purple) or Blessings (gold), its tier rolled between the two. II-3 and III-3 as usual.' },
+  hero: { name: 'Hero Gift', color: '#c06a2a', desc: 'Every time you pick a power card, also gain a random 3, 4 or 5-gold hero.' },
+  early: { name: 'Early Cards', color: '#3a9aa0', desc: 'Power cards come on I-2, I-3 and I-4 instead of I-2, II-3 and III-3.' },
+  blessing2: { name: 'Blessing II', color: '#b8434f', desc: 'II-3 deals only Badges (purple) or Blessings (gold), its tier rolled between the two. I-2 and III-3 as usual.' },
+};
+export function wheelHtml(rule: WheelRule, done: boolean): string {
+  const seg = 360 / WHEEL_RULES.length;
+  const mid = (i: number) => seg * i + seg / 2;
+  // One equal slice per rule; spin a few turns, then stop with `rule`'s slice centred under the pointer.
+  const turn = 360 * 5 - mid(WHEEL_RULES.indexOf(rule));
+  const labels = WHEEL_RULES.map((r, i) => `<span class="wheel-label" style="--at:${mid(i)}deg">${svgImg(WHEEL_SVGS[r])}</span>`).join('');
+  const slices = WHEEL_RULES.map((r, i) => `${WHEEL_FACES[r].color} ${seg * i}deg ${seg * (i + 1)}deg`).join(', ');
+  return `<div class="overlay commander-overlay"><div class="dialog modal wheel-dialog" role="dialog" aria-modal="true" aria-labelledby="wheel-title">
+    <h2 class="trait-title" id="wheel-title">Spin the wheel</h2>
+    <p class="meta">It sets how power cards work this match, for everyone.</p>
+    <div class="wheel-wrap"><span class="wheel-pointer" aria-hidden="true"></span>
+      <div class="wheel${done ? '' : ' spinning'}" style="--turn:${turn}deg; background: conic-gradient(${slices})" aria-hidden="true">${labels}</div>
+    </div>
+    <div class="wheel-result" aria-live="polite">${
+      done ? `<h3><span class="wheel-dot" style="background:${WHEEL_FACES[rule].color}" aria-hidden="true">${svgImg(WHEEL_SVGS[rule])}</span>${WHEEL_FACES[rule].name}</h3><p class="commander-text">${WHEEL_FACES[rule].desc}</p><button data-action="wheelDone">Start</button>` : ''
+    }</div>
+  </div></div>`;
+}
+
 export function commanderPickHtml(selected: string | null = null): string {
   const all = Object.values(COMMANDERS);
   const c = (selected && COMMANDERS[selected]) || all[0];
@@ -1721,8 +1806,8 @@ export function cardOfferHtml(p: Player): string {
       icon: commanderCardIcon(c.id),
       name: c.card.name,
       sub: `${commanderIcon(c.id)} ${c.name}'s card`,
-      tag: `<span class="card-tag${face.self ? ' own' : ''}">${face.self ? '⬆ Upgrade' : '🤝 Borrow power'}</span>`,
-      cls: face.self ? 'own' : '',
+      tag: `<span class="card-tag tier-gold">★ Gold</span> <span class="card-tag${face.self ? ' own' : ''}">${face.self ? '⬆ Upgrade' : '🤝 Borrow power'}</span>`,
+      cls: `tier-gold${face.self ? ' own' : ''}`, // commander cards count as gold cards
       desc: face.desc,
       take: `data-action="pickCard" data-card="${id}"`,
       reroll: used ? null : `data-action="rerollCard" data-slot="${slot}"`,
@@ -1974,29 +2059,32 @@ export function boxHtml(state: GameState, me: Player, shown: number, selected: n
 
 // You, beside the board: your commander, your HP, its power and its card.
 // Which part of the commander panel is unfolded: the innate power's text, or the card's. Null: both folded.
-export type CommanderSection = 'innate' | 'card' | 'power1' | 'power2';
+export type CommanderSection = 'innate' | 'card' | 'power1' | 'power2' | 'power3';
 
 // Its status lines and buttons always show; the two descriptions fold away behind tabs (one open at a time).
-export function commanderPanelHtml(p: Player, hp: number, round = 0, open: CommanderSection | null = null, tiers?: PowerTier[], shield = p.shield ?? 0): string {
+export function commanderPanelHtml(p: Player, hp: number, round = 0, open: CommanderSection | null = null, tiers?: (PowerTier | null)[], shield = p.shield ?? 0, wheel?: WheelRule): string {
   if (!p.commander) return '';
   const c = COMMANDERS[p.commander];
   const card = p.commanderCard ? COMMANDERS[p.commanderCard] : null;
-  tiers = tiers?.map((t) => raisedTier(p, t).tier); // Zhu Yong: the tier this player will be offered
+  tiers = tiers?.map((t) => t && raisedTier(p, t).tier); // Zhu Yong: the tier this player will be offered
   // HP in red, the shield in white after it; past full, the bar rescales to fit both.
   const full = Math.max(START_HP, hp + shield);
   const share = Math.max(0, hp / full);
   const tab = (section: CommanderSection, label: string) =>
     `<button class="commander-tab${open === section ? ' on' : ''}" data-action="commanderSection" data-section="${section}" aria-expanded="${open === section}">${label} <span class="caret">${open === section ? '▴' : '▾'}</span></button>`;
   const tabs = tab('innate', `${commanderIcon(c.id)} Power`);
-  // The card tray: the commander card (I-2), then two power card slots (not in the game yet).
+  // The card tray: the commander card (I-2, commander wheel only), then a slot per power card round.
+  const commanderRound = !tiers?.[0];
+  const rounds = powerRoundsOf(wheel);
+  const slots = rounds.map((r, k) => ({ r, t: tiers?.[k] })).filter((s, k) => (tiers ? s.t : k > 0));
   const cardSlot = card
-    ? `<button class="card-slot filled${open === 'card' ? ' on' : ''}" data-action="commanderSection" data-section="card" data-card-slot="0" title="${card.card.name}">
+    ? `<button class="card-slot filled tier-gold${open === 'card' ? ' on' : ''}" data-action="commanderSection" data-section="card" data-card-slot="0" title="${card.card.name}">
         <span>${commanderCardIcon(card.id)}</span><small>${card.card.name}</small></button>`
     : p.cardOffer
-      ? `<button class="card-slot waiting" data-action="showCards" data-card-slot="0" title="Pick your commander card"><span>🂠</span><small>Pick</small></button>`
-      : `<div class="card-slot" data-card-slot="0" title="Commander card, on stage I-2"><span>🂠</span><small>I-2</small></div>`;
+      ? `<button class="card-slot waiting tier-gold" data-action="showCards" data-card-slot="0" title="Pick your commander card"><span>🂠</span><small>Pick</small></button>`
+      : `<div class="card-slot tier-gold" data-card-slot="0" title="Commander card (gold), on stage I-2"><span>🂠</span><small>I-2</small></div>`;
   const powerSlot = (i: number) => {
-    const r = POWER_CARD_ROUNDS[i - 1];
+    const { r, t } = slots[i - 1];
     const have = p.powerCards?.[i - 1];
     if (have) {
       const section = `power${i}` as CommanderSection;
@@ -2007,17 +2095,16 @@ export function commanderPanelHtml(p: Player, hp: number, round = 0, open: Comma
     if (waiting) {
       return `<button class="card-slot waiting tier-${waiting}" data-action="showCards" data-card-slot="${i}" title="Pick your power card"><span>★</span><small>Pick</small></button>`;
     }
-    const t = tiers?.[i - 1];
-    return `<div class="card-slot${t ? ` tier-${t}` : ''}" data-card-slot="${i}" title="Power card on ${roundLabel(r)}${powerTitle(r, tiers)}"><span>★</span><small>${roundLabel(r)}</small></div>`;
+    return `<div class="card-slot${t ? ` tier-${t}` : ''}" data-card-slot="${i}" title="Power card on ${roundLabel(r)}${powerTitle(r, tiers, rounds)}"><span>★</span><small>${roundLabel(r)}</small></div>`;
   };
-  const tray = `<div class="card-tray">${cardSlot}${powerSlot(1)}${powerSlot(2)}</div>`;
+  const tray = `<div class="card-tray">${commanderRound ? cardSlot : ''}${slots.map((_, k) => powerSlot(k + 1)).join('')}</div>`;
   const body =
     open === 'innate'
       ? `<p class="commander-text">${c.desc}</p>`
       : open === 'card' && card
         ? `<p class="commander-text">${cardFace(p, p.commanderCard!).desc}</p>`
-        : open === 'power1' || open === 'power2'
-          ? ((c) => (c ? `<p class="commander-text"><b>${powerCardName(c.id, c.tier)}:</b> ${POWER_CARDS[c.id].desc(c.tier)}</p>` : ''))(p.powerCards?.[open === 'power1' ? 0 : 1])
+        : open?.startsWith('power')
+          ? ((c) => (c ? `<p class="commander-text"><b>${powerCardName(c.id, c.tier)}:</b> ${POWER_CARDS[c.id].desc(c.tier)}</p>` : ''))(p.powerCards?.[Number(open.slice(5)) - 1])
           : '';
   return `<section class="commander-panel">
     <div class="commander-head">

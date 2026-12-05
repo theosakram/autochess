@@ -33,6 +33,7 @@ export interface TokenSpec {
   copies?: number; // Alice's Blood Pact hero: red stars, the last one partly filled
   merc?: boolean; // Rogue Mercenary: a briefcase in the corner
   signature?: boolean; // a hero card's hero: a medal in the corner
+  rider?: { defId: string; star: number }; // Frost Rider: this mount's rider; its stars left, the mount's right
 }
 
 export type Bar = 'hp' | 'mana' | 'shield';
@@ -264,13 +265,24 @@ export function makeToken(s: TokenSpec): TokenView {
       .stroke({ width: Math.max(2, u * 0.035), color: side ?? tier }),
   );
   if (s.selected) base.addChild(new Graphics().ellipse(0, -ph, r + 3, ry + 3).stroke({ width: 2.5, color: COLORS.selected }));
-  const stars = makeStars(s, Math.max(10, u * 0.16));
-  stars.position.set(0, -ph + ry);
-  base.addChild(stars);
+  const starSize = Math.max(10, u * 0.16);
+  if (s.rider) {
+    // A pair: the rider's stars aligned left, the mount's aligned right.
+    const own = makeStars(s, starSize);
+    const rider = makeStars({ ...s, defId: s.rider.defId, star: s.rider.star, copies: undefined }, starSize);
+    const gap = starSize * 0.35;
+    rider.position.set(-gap - rider.width / 2, -ph + ry);
+    own.position.set(gap + own.width / 2, -ph + ry);
+    base.addChild(rider, own);
+  } else {
+    const stars = makeStars(s, starSize);
+    stars.position.set(0, -ph + ry);
+    base.addChild(stars);
+  }
   // Names only while shopping: in a fight the shields and bars say enough, and labels would crowd the board.
   if (!s.bars) {
     const nameSize = Math.max(8, u * 0.12);
-    const name = new Text({ text: def.name, style: { fontFamily: FONT, fontSize: nameSize, fill: COLORS.text, fontWeight: '700', align: 'center', lineHeight: nameSize * 1.05 } });
+    const name = new Text({ text: s.rider ? `${UNIT_BY_ID[s.rider.defId].name} & ${def.name}` : def.name, style: { fontFamily: FONT, fontSize: nameSize, fill: COLORS.text, fontWeight: '700', align: 'center', lineHeight: nameSize * 1.05 } });
     fit(name, u * 0.95);
     name.anchor.set(0.5, 0);
     name.position.set(0, ry + 1);
@@ -297,15 +309,24 @@ export function makeToken(s: TokenSpec): TokenView {
   if (side || s.selected) {
     turn.addChild(shieldPath(new Graphics(), w + 5, h + 5).stroke({ width: s.selected ? 3 : 2, color: s.selected ? COLORS.selected : side! }));
   }
-  const face = heroFace(s.defId, w * (icon ? 0.78 : 0.62));
+  const face = new Container();
+  const own = heroFace(s.defId, w * (icon ? 0.78 : 0.62) * (s.rider ? 0.7 : 1));
+  face.addChild(own);
   face.y = -h * 0.06; // the shield's point leaves less room below
+  if (s.rider) {
+    // The rider up top-left, the mount below right.
+    own.position.set(w * 0.12, h * 0.12);
+    const rider = heroFace(s.rider.defId, w * 0.5);
+    rider.position.set(-w * 0.14, -h * 0.16);
+    face.addChild(rider);
+  }
   turn.addChild(face);
 
   const small = Math.max(9, u * 0.14);
   if (u >= BADGE_MIN_SIZE) {
     const size = small * 1.2;
     [
-      ...def.traits.map((id) => TRAIT_BADGES[id]),
+      ...[...new Set([...(s.rider ? UNIT_BY_ID[s.rider.defId].traits : []), ...def.traits])].map((id) => TRAIT_BADGES[id]),
       ...(def.honorary ? [BEARER_BADGES[def.honorary.trait]] : []),
       ...(s.leads ?? []).flatMap((id) => (LEADER_BADGES[id] ? [LEADER_BADGES[id]] : [])), // a trait's leader, last
     ].forEach((b, i) => {

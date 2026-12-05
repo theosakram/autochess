@@ -1,4 +1,5 @@
 import { grantBlood } from './blood';
+import { CELLS } from './mount';
 import { closeBox, isBoxRound, openBox } from './box';
 import { giveGloves } from './gloves';
 import { treasureRound } from './treasure';
@@ -11,8 +12,6 @@ import { enemyDeaths, killsBy, memberSkills, simulateCombat, type CombatResult }
 import {
   BASE_DAMAGE,
   BENCH_SIZE,
-  BOARD_COLS,
-  BOARD_ROWS,
   BASIC_ITEM_ROUND,
   COMMANDER_CARD_ROUND,
   EQUIPMENT_DROPS,
@@ -25,7 +24,9 @@ import {
   SHOP_SIZE,
   START_HP,
   START_LEVEL,
-  POWER_CARD_ROUNDS,
+  powerRoundsOf,
+  WHEEL_RULES,
+  blessingRound,
   POWER_TIERS,
 } from './config';
 import { copiesOf, mergeUnits, pooledOf } from './merge';
@@ -38,15 +39,16 @@ import { applyAction, claimShopSlot, canClaimToBoard, trimBoard } from './action
 import { checkRally, payHeirs } from './cyclops';
 import { deliverGifts, syncPlayer } from './sync';
 import { grantOrbs } from './orb';
-import { ageTurrets, cashFortunes, gloriousClaim, checkChestTriggers, freeBuyOf, traitGoldOf, lendArms, returnArms, cycleChests, cycleRefreshes, transmute, hurtExtraOf, offerPowerCards, roundHealOf } from './powerCards';
+import { ageTurrets, cashFortunes, gloriousClaim, checkChestTriggers, freeBuyOf, traitGoldOf, lendArms, returnArms, cycleChests, cycleRefreshes, transmute, hurtExtraOf, offerPowerCards, riseFestivities, roundHealOf } from './powerCards';
 import { hurtPlayer, offerCards, powersOf } from './commanders';
 import type { Side } from './grid';
 import { isItemCard, ITEMS, baseItemOf } from './items';
 import { MONSTER_ID, monsterSide } from './monsters';
-import { gainStacks, roundStacks, roundStartEffects, rollChosen, type RoundStart } from './traits';
+import { gainStacks, roundStacks, roundStartEffects, rollChosen, rollGrants, type RoundStart } from './traits';
 import { UNIT_BY_ID } from './units';
-import type { BotLevel, GameState, Player, PowerTier } from './types';
+import type { BotLevel, GameState, Player, PowerTier, WheelRule } from './types';
 import { UNITS } from './units';
+import { CURRENT_SEASON, type Season, unitInSeason } from './seasons';
 
 export interface PlayerSeed {
   id: string;
@@ -67,15 +69,17 @@ export interface Fight {
   loot?: number; // monster loot picks the home player got from it (they open next round)
 }
 
-export function createGame(seed: number, seeds: PlayerSeed[]): GameState {
+export function createGame(seed: number, seeds: PlayerSeed[], wheel: WheelRule = 'commander', season: Season = CURRENT_SEASON): GameState {
+  // Only the season's heroes get a pool entry: everything that hands out heroes draws from the pool or checks it.
   const pool: Record<string, number> = {};
-  for (const u of UNITS) if (u.shop !== false) pool[u.id] = POOL_SIZE[u.tier];
+  for (const u of UNITS) if (u.shop !== false && unitInSeason(u, season)) pool[u.id] = POOL_SIZE[u.tier];
 
   const state: GameState = {
     round: 0,
     rng: seed | 0,
     nextUid: 1,
     pool,
+    season,
     chosen: {},
     players: seeds.map((s) => ({
       ...s,
@@ -84,7 +88,7 @@ export function createGame(seed: number, seeds: PlayerSeed[]): GameState {
       level: START_LEVEL,
       xp: 0,
       bench: Array(BENCH_SIZE).fill(null),
-      board: Array(BOARD_COLS * BOARD_ROWS).fill(null),
+      board: Array(2 * CELLS).fill(null), // the cells, then their saddles (see mount.ts)
       shop: Array(SHOP_SIZE).fill(null),
       shopLocked: false,
       place: null,
@@ -96,18 +100,29 @@ export function createGame(seed: number, seeds: PlayerSeed[]): GameState {
     })),
   };
   state.chosen = rollChosen(state);
-  state.powerTiers = rollPowerTiers(seed);
+  state.grants = rollGrants(state);
+  for (const p of state.players) p.grants = state.grants;
+  state.wheel = wheel;
+  state.powerTiers = rollPowerTiers(seed, wheel);
   for (const p of state.players) giveStarterUnits(state, p);
   seeds.forEach((s, i) => s.commander && applyAction(state, state.players[i].id, { type: 'pickCommander', commander: s.commander }));
   startRound(state);
   return state;
 }
 
-// The match's power card tiers, one independent even roll per POWER_CARD_ROUNDS round. Off its own rng
-// stream so the rest of the game rolls exactly as before.
-export function rollPowerTiers(seed: number): PowerTier[] {
+// The wheel's rule for a match, off its own rng stream.
+export const rollWheel = (seed: number): WheelRule => WHEEL_RULES[nextInt({ rng: (seed ^ 0x77ee1) | 0 }, WHEEL_RULES.length)];
+
+// The match's power card tiers, one independent even roll per power card round (powerRoundsOf) (all gold on the gold and
+// economic wheels; none on I-2 on the commander wheel: that's the commander card; purple or gold on a blessing wheel's round). Off its own rng stream so the rest of
+// the game rolls exactly as before.
+export function rollPowerTiers(seed: number, wheel: WheelRule = 'commander'): (PowerTier | null)[] {
   const rng = { rng: (seed ^ 0x5eed7135) | 0 };
-  return POWER_CARD_ROUNDS.map(() => POWER_TIERS[nextInt(rng, POWER_TIERS.length)]);
+  return powerRoundsOf(wheel).map((r) => {
+    if (r === COMMANDER_CARD_ROUND && wheel === 'commander') return null;
+    if (r === blessingRound(wheel)) return nextInt(rng, 2) ? 'gold' : 'purple';
+    return wheel === 'gold' || wheel === 'economic' ? 'gold' : POWER_TIERS[nextInt(rng, POWER_TIERS.length)];
+  });
 }
 
 // Free units on the bench, taken from the shared pool like a purchase. The player fields them.
@@ -157,12 +172,13 @@ export function startRound(state: GameState): RoundBonus[] {
     chargeFullHouses(state, p); // Harley: Full House charges due this round
     payLadder(state, p); // Moscow's card: this round's hero
   }
-  // The commander card round: everyone gets an offer to pick from.
-  if (state.round === COMMANDER_CARD_ROUND) for (const p of alive) if (!p.commanderCard) p.cardOffer = offerCards(state, p);
+  // The commander card round (commander wheel only): everyone gets an offer to pick from.
+  if (state.round === COMMANDER_CARD_ROUND && state.wheel === 'commander') for (const p of alive) if (!p.commanderCard) p.cardOffer = offerCards(state, p);
   // Power card rounds: an offer at the tier this match rolled.
   for (const p of alive) {
     offerPowerCards(state, p);
     transmute(state, p); // Transmutation: a random gold card
+    riseFestivities(state, p); // Rising Festivities: a hero bought by level
     cashFortunes(state, p); // Shield of Fortune
     ageTurrets(state, p); // Turret of Guardians
   }
@@ -296,6 +312,8 @@ function afterFight(p: Player, result: CombatResult, side: Side): void {
   payBounty(p, result, side);
   earnChests(p, result, side);
   countGifts(p, result, side);
+  countThunder(p, result, side);
+  countDawnStacks(p, result, side);
   countPlunder(p, result, side);
   countDuels(p, result, side);
 }
@@ -324,6 +342,31 @@ export function countPlunder(p: Player, result: CombatResult, side: Side): void 
       if (gold <= 0) continue;
       claw.count = (claw.count ?? 0) + gold;
       p.gold += gold;
+    }
+  }
+}
+
+// Skywrath Spear: every fight won adds a bolt to each one the player owns (held or not).
+export function countThunder(p: Player, result: CombatResult, side: Side): void {
+  if (result.winner !== side) return;
+  for (const it of p.items) if (ITEMS[it.id].thunderGod) it.count = (it.count ?? 0) + 1;
+}
+
+// Horn of Prosperity: a holder still standing at the end earns gold and a stack. Direwolf's Devastator: a holder
+// with a kill earns a stack (one a fight).
+export function countDawnStacks(p: Player, result: CombatResult, side: Side): void {
+  const dead = new Set(result.events.flatMap((e) => (e.type === 'death' ? [e.id] : [])));
+  for (const f of result.fighters) {
+    if (f.side !== side) continue;
+    for (const held of f.items) {
+      const def = ITEMS[held.id];
+      const it = held.uid !== undefined && p.items.find((i) => i.uid === held.uid);
+      if (!it) continue;
+      if (def.wheatSpike && !dead.has(f.id)) {
+        p.gold += def.wheatSpike.gold;
+        it.count = (it.count ?? 0) + 1;
+      }
+      if (def.spiritGod && killsBy(result, [f.id]) > 0) it.count = (it.count ?? 0) + 1;
     }
   }
 }

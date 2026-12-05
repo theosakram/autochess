@@ -1,3 +1,4 @@
+import { CELLS } from './mount';
 import { describe, expect, test } from 'bun:test';
 import { applyAction, trimBoard } from './actions';
 import { hurtPlayer } from './commanders';
@@ -9,10 +10,10 @@ import { mergeUnits, pooledOf } from './merge';
 import { addXp, boardCount, heroCapOf, roundIncome, xpToNext } from './player';
 import { baseItemOf, enhancedId, EQUIPMENT, isEnhanced, ITEMS } from './items';
 import { canDuplicate, duplicateBlock } from './duplicator';
-import { ageTurrets, constellationOf, BADGE_TRAITS, badgeHeroes, BLAZING_VALOR, cashFortunes, gloriousClaim, checkChestTriggers, POWER_CARDS, cycleChests, cycleRefreshes, ENHANCING_CARDS, hurtExtraOf, powerMods, powerPool, shopOdds } from './powerCards';
+import { ageTurrets, constellationOf, BADGE_TRAITS, badgeHeroes, BLAZING_VALOR, cashFortunes, gloriousClaim, checkChestTriggers, POWER_CARDS, cycleChests, cycleRefreshes, ENHANCING_CARDS, hurtExtraOf, powerMods, powerPool, riseFestivities, shopOdds } from './powerCards';
 import { refreshShop, shopPrice } from './shop';
 import { syncPlayer } from './sync';
-import { UNIT_BY_ID, UNITS } from './units';
+import { UNIT_BY_ID, UNITS, unitPrice } from './units';
 import { playerTraits, TRAITS } from './traits';
 import type { GameState, Player, PowerTier } from './types';
 
@@ -36,7 +37,7 @@ describe('power card offers', () => {
   const SEATS = [0, 1, 2, 3].map((i) => ({ id: `p${i}`, name: `P${i}`, isBot: false, commander: 'lukas' }));
   function atPowerRound(): GameState {
     const state = createGame(11, SEATS);
-    while (state.round < POWER_CARD_ROUNDS[0]) {
+    while (state.round < POWER_CARD_ROUNDS[1]) {
       resolveCombat(state);
       startRound(state);
     }
@@ -72,7 +73,7 @@ describe('power card offers', () => {
     // A, holding the deck's top card, is dealt fresh: it's skipped, the rest of the order kept.
     a.powerCards = [{ id: top, tier: 'blue' }];
     a.powerOffer = undefined;
-    a.powerQueue = [{ tier: b.powerOffer!.tier, round: POWER_CARD_ROUNDS[0] }];
+    a.powerQueue = [{ tier: b.powerOffer!.tier, round: POWER_CARD_ROUNDS[1] }];
     applyAction(state, b.id, { type: 'pickPower', card: top });
     // Deal A's queued round through a pick-free path: drop in an offer and pick from it.
     a.powerOffer = { tier: 'blue', cards: ['payday'], rerolls: 0, round: -1 };
@@ -123,26 +124,26 @@ describe('Magic Immersion', () => {
   test('offered on the power card rounds at the rolled tier; no time limit, and a missed round queues behind', () => {
     const state = createGame(7, SEEDS);
     const [a] = state.players;
-    while (state.round < POWER_CARD_ROUNDS[0]) {
+    while (state.round < POWER_CARD_ROUNDS[1]) {
       resolveCombat(state);
       startRound(state);
     }
-    expect(a.powerOffer?.tier).toBe(state.powerTiers![0]);
+    expect(a.powerOffer?.tier).toBe(state.powerTiers![1]!);
     expect(applyAction(state, a.id, { type: 'pickPower', card: 'nope' }).ok).toBe(false);
     const offer = a.powerOffer;
     // Fights come and go: nothing is picked for the player, the offer just waits.
-    while (state.round < POWER_CARD_ROUNDS[1]) {
+    while (state.round < POWER_CARD_ROUNDS[2]) {
       resolveCombat(state);
       startRound(state);
       expect(a.powerCards ?? []).toEqual([]);
     }
     expect(a.powerOffer).toBe(offer);
-    expect(a.powerQueue).toEqual([{ tier: state.powerTiers![1], round: POWER_CARD_ROUNDS[1] }]);
+    expect(a.powerQueue).toEqual([{ tier: state.powerTiers![2]!, round: POWER_CARD_ROUNDS[2] }]);
     const first = offer!.cards[1];
     expect(applyAction(state, a.id, { type: 'pickPower', card: first }).ok).toBe(true);
-    expect(a.powerCards).toEqual([{ id: first, tier: state.powerTiers![0] }]);
+    expect(a.powerCards).toEqual([{ id: first, tier: state.powerTiers![1]! }]);
     // The queued round's offer comes up next, never with the card just taken.
-    expect(a.powerOffer?.tier).toBe(state.powerTiers![1]);
+    expect(a.powerOffer?.tier).toBe(state.powerTiers![2]!);
     expect(a.powerOffer?.cards).not.toContain(first);
     expect(a.powerQueue).toBeUndefined();
     resolveCombat(state);
@@ -1344,7 +1345,7 @@ describe('Emergency Rift', () => {
     const { state, a } = pickPurple(109, 'emergencyRift', (p) => {
       p.stacks = {};
       p.bench.fill(null).forEach((_, i) => (p.bench[i] = { uid: 700 + i, defId: 'minos', star: 2 }));
-      p.board.fill(null).forEach((_, i) => (p.board[i] = { uid: 800 + i, defId: 'eudora', star: 2 }));
+      p.board.fill(null).forEach((_, i) => i < CELLS && (p.board[i] = { uid: 800 + i, defId: 'eudora', star: 2 }));
     });
     const extra = a.rift!.defId;
     expect([...a.bench, ...a.board].some((u) => u?.defId === extra)).toBe(false);
@@ -2263,7 +2264,7 @@ describe('hero cards', () => {
   test('no room: it waits, then arrives', () => {
     const { state, a } = pickPurple(149, 'virtuoso', (p) => {
       p.bench.forEach((_, i) => (p.bench[i] = { uid: 700 + i, defId: 'minos', star: 2 }));
-      p.board.forEach((_, i) => (p.board[i] = { uid: 800 + i, defId: 'eudora', star: 2 }));
+      p.board.forEach((_, i) => i < CELLS && (p.board[i] = { uid: 800 + i, defId: 'eudora', star: 2 }));
     });
     expect(a.signatures).toEqual(['cici']);
     (a as Player).bench[0] = null;
@@ -2420,4 +2421,28 @@ describe('Copycat: no copying enhanced equipment', () => {
     expect(duplicateBlock(a, 900)).toContain("can't be copied");
     expect(POWER_CARDS.copycat.desc('gold')).toContain('not enhanced');
   });
+});
+
+test('Rising Festivities: 5 gold on the pick, then each round buys a hero costing level - 5 (at least 1), if affordable', () => {
+  const state = createGame(7, SEEDS);
+  const a = state.players[0];
+  a.bench.fill(null);
+  a.board.fill(null);
+  a.powerOffer = { tier: 'gold', cards: ['risingFestivities'], rerolls: 0 };
+  a.gold = 5;
+  expect(applyAction(state, a.id, { type: 'pickPower', card: 'risingFestivities' }).ok).toBe(true);
+  expect(a.gold).toBe(10);
+  const heroes = () => a.bench.filter((u) => u !== null);
+  a.level = 8;
+  riseFestivities(state, a);
+  expect(a.gold).toBe(7);
+  expect(heroes()).toHaveLength(1);
+  expect(unitPrice(heroes()[0].defId)).toBe(3);
+  a.level = 4;
+  riseFestivities(state, a);
+  expect(a.gold).toBe(6);
+  expect(unitPrice(heroes()[1].defId)).toBe(1);
+  a.gold = 0;
+  riseFestivities(state, a);
+  expect(heroes()).toHaveLength(2);
 });

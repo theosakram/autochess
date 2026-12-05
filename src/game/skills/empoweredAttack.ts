@@ -18,18 +18,21 @@ export interface EmpoweredAttack {
   lifesteal?: number[];
   // Optionally heals itself for a share of its max hp afterwards.
   heal?: number[];
+  // Optionally stuns the target for this many seconds afterwards.
+  stun?: number[];
 }
 
 // The simplest skill: the unit's next attack hits harder (an enhanced basic attack: it can crit,
 // applies shred and lifesteals), optionally weakening the target after.
 export function empoweredAttack(cfg: EmpoweredAttack): SkillDef {
-  const { tear, weaken, shield, heal, shieldHp, lifesteal } = cfg;
+  const { tear, weaken, shield, heal, shieldHp, lifesteal, stun } = cfg;
   const after = [
     tear && `tears the target's defenses: -{defense} armor and magic resist for ${tear.seconds}s`,
     weaken && `saps the target: -{weaken} attack and magic attack for ${weaken.seconds}s`,
     shield && `gains a {shield} shield for ${shield.seconds}s`,
     shieldHp && `gains a shield of {shieldHp} of its max HP for ${shieldHp.seconds}s`,
     heal && 'heals itself for {heal} of its max HP',
+    stun && 'stuns the target for {stun}s',
   ].filter(Boolean);
   return {
     id: cfg.id,
@@ -47,6 +50,7 @@ export function empoweredAttack(cfg: EmpoweredAttack): SkillDef {
       ...(heal && { heal: heal.map(pct) }),
       ...(shieldHp && { shieldHp: shieldHp.share.map(pct) }),
       ...(lifesteal && { lifesteal: lifesteal.map(pct) }),
+      ...(stun && { stun: stun.map(String) }),
     }),
     cast(api, caster, target) {
       const victim = target.hp > 0 ? target : api.nearestEnemy(caster);
@@ -62,6 +66,7 @@ export function empoweredAttack(cfg: EmpoweredAttack): SkillDef {
       if (shieldHp) api.shield(caster, caster.maxHp * shieldHp.share[i], shieldHp.seconds, cfg.id);
       if (heal) api.heal(caster, caster.maxHp * heal[i]);
       if (victim.hp <= 0) return;
+      if (stun) api.stun(victim, stun[i], caster);
       if (tear) api.debuff(victim, { armor: tear.defense[i], mr: tear.defense[i] }, tear.seconds, cfg.id);
       if (weaken) {
         const share = weaken.share[i];

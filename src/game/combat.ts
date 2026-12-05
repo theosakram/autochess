@@ -1,16 +1,16 @@
 import { beastOf, BEAST_PIECE, markedUid, powersOf, protectedUids, type BeastPower, type DuelPower, type IceArrowPower, type WardPower } from './commanders';
+import { CELLS, mountCell, riderCell } from './mount';
 import { DISCO_FEVER, discoOf, DIVINE_EXECUTION, executeOf, sharpArmoryOf } from './powerCards';
 import { AFTERSHOCK, BLAZING_VALOR, CRITICAL_SPELLCRAFT, CUTTHROAT, HAIL_OF_SHOTS, KO_PUNCH, PERKS, perksOf, STAR_CHORUS, WHIRL_OF_CARNAGE, antiHealOf, ASTRAL_JUDGEMENT, attackManaOf, CRUSHING_CLAW, crushingClawOf, judgementOf, DARK_BLADE_SECONDS, dragonShieldOf, fortifyOf, BERSERK_SECONDS, berserkOf, kamikazeOf, backManaOf, castRefundOf, sharpshooterOf } from './powerCards';
 import { essenceTriggers } from './essence';
 import { stageOf, BOARD_COLS, BOARD_ROWS, MANA_PER_ATTACK, MANA_PER_HIT_TAKEN, MAX_COMBAT_TICKS, MAX_ITEMS_PER_UNIT, MOVE_TICKS, OVERTIME, OVERTIME_TICKS, TICKS_PER_SECOND } from './config';
 import { boardToGrid, dist, GRID_H, GRID_W, gridIndex, safestCell, stepToward, type Side, type Point } from './grid';
-import { activeItems, fieldStats, heldBy, heroTraits, leadsOf, slotsUsed } from './inventory';
+import { activeItems, fieldStats, heldBy, heroTraits, leadsOf, mechaParts, slotsUsed } from './inventory';
 import { EQUIPMENT, ITEMS, type HealingSpring, type LowHpFury, type StackingPassive } from './items';
 import { nextFloat, nextInt, shuffle } from './rng';
 import { loveBeam, SKILLS, type SkillApi } from './skills';
 import { adaptivePower, adaptiveType, applyMods, attackInterval, BURN_SECONDS, type DamageType, type Stats, type StatKey, baseStats } from './stats';
-import { WEAPON_MASTER } from './traits/weaponMaster';
-import { chosenBy, playerTraits, traitPulses, traitTiles, unitOpeners, unitTriggers, type TraitLevels, type Trigger } from './traits';
+import { chosenBy, playerTraits, TRAITS, traitPulses, traitTiles, unitOpeners, unitTriggers, type MechaPart, type TraitLevels, type Trigger } from './traits';
 import type { Player, Star } from './types';
 import { UNIT_BY_ID } from './units';
 
@@ -37,6 +37,7 @@ export interface Fighter {
   copies?: number; // Alice's Blood Pact hero: copies piled in (its red stars)
   merc?: boolean; // Rogue Mercenary: shown with its marker
   signature?: boolean; // a hero card's hero: shown with its marker
+  mount?: { defId: string; star: Star }; // Frost Rider: the mount this rider rides (the pair is this one fighter)
 }
 
 // Mana values are after the event, rounded for display. Regen between events isn't logged.
@@ -55,7 +56,6 @@ export type CombatEvent =
       targetMana: number;
       crit?: true;
       again?: true; // a Fighter's extra hit
-      master?: true; // a Weapon Master's Masterstroke
     }
   // Damage from an effect (a trait pulse, or an item's when `by` is set) rather than an attack.
   | { t: number; type: 'effect'; effect: string; by?: number; target: number; damage: number; hp: number; crit?: true }
@@ -160,12 +160,25 @@ interface SimFighter extends Fighter {
   iceArrow: IceArrowPower | null; // Miya's blessing: every few basic attacks, a volley
   arrows: number; // basic attacks toward the next volley
   killHeal: number; // Ice Longbow: a kill heals the lowest ally this share of its max hp
+  // Titan: what the super mecha got from the other mechas (see MechaPart). quake.every and undying.ticks in ticks;
+  // undying.until: when its death immunity ends (-1: not used yet).
+  quake: { every: number; stun: number } | null;
+  marker: { trait: string; max: number; kind: string } | null; // a trait's marks (Fairy Tail) its basic attacks put on enemies
+  marks: Record<string, string[]>; // marks on it: trait -> the kinds it carries, one each (the trait's max caps how many)
+  volley: number;
+  undying: { ticks: number; until: number; speed: number; speedSeconds: number } | null;
+  mechaExecute: { below: number; splash: number } | null;
+  // A trait's onMemberKill (Dragonslayer), if it's a member of an active one: what each member kill hands every member
+  // ally, and its starting attack and magic attack (the spree's share is of these).
+  spree: { trait: string; shield: number; atk: number; baseAtk: number; baseAp: number } | null;
   killer: number | null; // the fighter whose hit first left it at 0 hp
   lastDealer: number | null; // the enemy that last damaged it (Divine Execution)
   huntNext: number; // tick its next Hunt strike is ready
   vengeance: number; // Blade Armor: share of any damage from an enemy sent back to it
   thunder: { effect: string; every: number; share: number; radius: number } | null; // Thunder Belt
   thunderReady: number; // tick its next charge is ready
+  thunderGod: { at: number; bolts: number; flat: number; share: number } | null; // Skywrath Spear, once a fight
+  supreme: { splash: number; radius: number } | null; // Supreme Crown
   provoke: { effect: string; radius: number; seconds: number; perTargeter: number } | null; // Ancient Wrath
   provoked: number; // enemies targeting it, as its Provocation bonus last counted
   flurry: { chance: number; hits: number } | null; // Great Dragon Spear
@@ -181,6 +194,9 @@ interface SimFighter extends Fighter {
   scorch: { effect: string; share: number; min: number; seconds: number; cut: number } | null; // Glowing Wand
   freeze: { below: number; seconds: number; heal: number; mana?: number } | null; // Winter Crown, until it's used
   frozen: { until: number; healPerTick: number }; // frozen now: no acting, no damage, untargetable
+  // Popol's spears: a freeze (a stun) that the next damage breaks, blowing up for `raw` physical from `by`.
+  shatter: { by: SimFighter; raw: number; until: number; effect: string } | null;
+  untargetableUntil: number; // Lung's leap: no damage, untargetable, but it still acts
   // Item passives that stack as it deals damage (see ItemDef.stacking), one per effect.
   stacking: { def: StackingPassive; n: number; until: number }[];
   taunt: { by: number; until: number } | null; // must go after this unit for now
@@ -268,13 +284,23 @@ function deploy(p: Player, side: Side, levels: TraitLevels, scale: number, chose
   const beaming = beam ? protectedUids(p) : new Set<number>();
   const tiles = traitTiles(levels);
   const allStats = fieldStats(p, levels, chosen, scale);
-  p.board.forEach((u, cell) => {
+  p.board.forEach((u, slot) => {
     // Commander pieces never fight (see fireBeasts).
     if (!u || UNIT_BY_ID[u.defId].piece) return;
+    // A rider + mount pair fights as the rider (its hp, mana, skill, items; Frost Rider's share of the mount's attack and HP is in
+    // its stats) standing on the mount's cell. The mount itself never fights.
+    // shortcut: the mount's items do nothing while it's ridden; give them to the pair if the rules say so.
+    if (riderCell(p.board, slot) >= 0) return;
+    const under = mountCell(p.board, slot);
+    if (slot >= CELLS && under < 0) return; // a rider left in a saddle with no mount (see settleRiders)
+    const ridden = under >= 0 ? p.board[under] : null;
+    const cell = under >= 0 ? under : slot; // where it stands
     const def = UNIT_BY_ID[u.defId];
     const items = activeItems(heldBy(p, u.uid), levels);
     const stats = allStats.get(u.uid)!;
     const synergies = heroTraits(p, u, items);
+    const parts = mechaParts(p, levels, cell);
+    const part = <K extends keyof MechaPart>(k: K) => parts.map((m) => m[k]).find((v) => v !== undefined);
     out.push({
       id: out.length,
       side,
@@ -283,6 +309,7 @@ function deploy(p: Player, side: Side, levels: TraitLevels, scale: number, chose
       ...(u.copies !== undefined && { copies: u.copies }),
       ...(u.merc && { merc: true }),
       ...(u.signature && { signature: true }),
+      ...(ridden && { mount: { defId: ridden.defId, star: ridden.star } }),
       ...boardToGrid(side, cell),
       hp: stats.hp,
       maxHp: stats.hp,
@@ -317,6 +344,8 @@ function deploy(p: Player, side: Side, levels: TraitLevels, scale: number, chose
       scorch: items.map(({ id }) => ITEMS[id].scorch).find((s) => s) ?? null,
       freeze: items.flatMap(({ id }) => (ITEMS[id].freeze ? [ITEMS[id].freeze!] : [])).sort((x, y) => y.heal - x.heal)[0] ?? null, // enhanced wins
       frozen: { until: 0, healPerTick: 0 },
+      shatter: null,
+      untargetableUntil: 0,
       hexes: [...new Map(items.flatMap(({ id }) => (ITEMS[id].skillHex ? [[ITEMS[id].skillHex!.effect, ITEMS[id].skillHex!] as const] : []))).values()],
       ccImmuneUntil: Math.round(Math.max(0, ...items.map(({ id }) => ITEMS[id].ccImmune ?? 0)) * TICKS_PER_SECOND),
       stacking: [
@@ -357,7 +386,7 @@ function deploy(p: Player, side: Side, levels: TraitLevels, scale: number, chose
       attackMana: heldBy(p, u.uid).length ? surge : 0,
       chill: items.map(({ id }) => ITEMS[id].chill).find((s) => s) ?? null,
       hurtMana: Math.max(0, ...items.map(({ id }) => ITEMS[id].hurtMana ?? 0)),
-      deter: items.map(({ id }) => ITEMS[id].deter).find((s) => s) ?? null,
+      deter: items.map(({ id }) => ITEMS[id].deter).find((s) => s) ?? part('deter') ?? null,
       deterStacks: { n: 0, until: 0 },
       regen: Math.max(0, ...items.map(({ id }) => ITEMS[id].regen ?? 0)),
       berserk: rage ? { pct: rage, atk: stats.atk, ap: stats.ap } : null,
@@ -386,12 +415,31 @@ function deploy(p: Player, side: Side, levels: TraitLevels, scale: number, chose
       iceArrow: u.uid === markedUid(p, 'iceArrow') ? (powersOf(p).iceArrow ?? null) : null,
       arrows: 0,
       killHeal: Math.max(0, ...items.map(({ id }) => ITEMS[id].killHeal ?? 0)),
+      marker: ((found) => (found ? { trait: found[0], kind: def.markKind ?? found[0], ...TRAITS[found[0]].marks!(found[1]) } : null))(
+        Object.entries(levels).find(([id]) => TRAITS[id].marks && synergies.has(id)),
+      ),
+      marks: {},
+      quake: ((q) => (q ? { every: Math.round(q.every * TICKS_PER_SECOND), stun: q.stun } : null))(part('quake')),
+      volley: part('volley') ?? 0,
+      // Its own passive (Agus) or Agus's part.
+      undying: ((s) => (s ? { ticks: Math.round(s.seconds * TICKS_PER_SECOND), until: -1, speed: s.speed, speedSeconds: s.speedSeconds } : null))(
+        (def.skill ? SKILLS[def.skill].undying : undefined) ?? part('undying'),
+      ),
+      mechaExecute: part('execute') ?? null,
+      spree: ((found) => (found ? { trait: found[0], ...TRAITS[found[0]].onMemberKill!(found[1]), baseAtk: stats.atk, baseAp: stats.ap } : null))(
+        Object.entries(levels).find(([id]) => TRAITS[id].onMemberKill && synergies.has(id)),
+      ),
       killer: null,
       lastDealer: null,
       huntNext: Math.round((items.map(({ id }) => ITEMS[id].hunt).find((s) => s)?.every ?? 0) * TICKS_PER_SECOND),
       vengeance: Math.max(0, ...items.map(({ id }) => ITEMS[id].vengeance ?? 0)),
       thunder: items.map(({ id }) => ITEMS[id].thunder).find((s) => s) ?? null,
       thunderReady: 0,
+      thunderGod: ((it) => {
+        const g = it && ITEMS[it.id].thunderGod!;
+        return g ? { at: Math.round(g.delay * TICKS_PER_SECOND), bolts: g.bolts + (it.count ?? 0), flat: g.flat, share: g.share } : null;
+      })(items.find(({ id }) => ITEMS[id].thunderGod)),
+      supreme: items.map(({ id }) => ITEMS[id].supreme).find((s) => s) ?? null,
       provoke: items.flatMap(({ id }) => (ITEMS[id].provoke ? [ITEMS[id].provoke!] : [])).sort((x, y) => y.perTargeter - x.perTargeter)[0] ?? null, // enhanced wins
       provoked: 0,
       flurry: items.map(({ id }) => ITEMS[id].flurry).find((s) => s) ?? null,
@@ -417,8 +465,9 @@ function deploy(p: Player, side: Side, levels: TraitLevels, scale: number, chose
   });
 }
 
-const snapshot = ({ id, side, defId, star, x, y, hp, maxHp, mana, maxMana, onTile, chosen, leads, items, orb, mistOrbs, copies }: Fighter): Fighter => ({
+const snapshot = ({ id, side, defId, star, x, y, hp, maxHp, mana, maxMana, onTile, chosen, leads, items, orb, mistOrbs, copies, mount }: Fighter): Fighter => ({
   ...(copies !== undefined && { copies }),
+  ...(mount && { mount }),
   id,
   side,
   defId,
@@ -485,7 +534,7 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
   function damage(target: SimFighter, raw: number, given: DamageType, dealer: SimFighter | null): number {
     // Adaptive: physical or magic by the dealer's higher stat, right now (physical without a dealer).
     const type = given === 'adaptive' ? (dealer ? adaptiveType(dealer.stats) : 'physical') : given;
-    if (t < target.frozen.until) return 0;
+    if (hidden(target)) return 0;
     // Lung's duel: the duelists only hurt, and are only hurt by, each other.
     if (cutOff(dealer, target)) return 0;
     // Blade of Despair: a low target fuels the dealer before this hit is worked out.
@@ -497,7 +546,7 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     const lowered = target.debuffs.reduce((n, d) => n + (t < d.until ? d[stat] : 0), 0);
     const raw0 = type === 'pure' ? 0 : target.stats[stat] - target.shred - lowered;
     // Penetration ignores a share of what defense is left: magic pen of magic resist, armor pen of armor.
-    const pen = !dealer || raw0 <= 0 ? 0 : (type === 'magic' ? dealer.stats.magicPen : type === 'physical' ? dealer.stats.armorPen : 0) + (dealer === striking ? dealer.stats.masterPen : 0);
+    const pen = !dealer || raw0 <= 0 ? 0 : (type === 'magic' ? dealer.stats.magicPen : type === 'physical' ? dealer.stats.armorPen : 0);
     const defense = raw0 * (1 - Math.min(1, pen));
     const guard = t < target.guardUntil ? 1 - target.guardReduction : 1;
     // Dimensional Shoot: tiles between dealer and target (none when next to each other).
@@ -520,8 +569,22 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     if (absorbed > 0) shieldEvent(target);
     // Winter Crown: a lethal hit freezes it at 1 hp instead.
     const lethal = target.freeze !== null && dealt - absorbed >= target.hp;
-    target.hp = lethal ? 1 : Math.max(0, target.hp - (dealt - absorbed));
+    // Agus's part: the super mecha's first lethal hit starts its death immunity; until it ends, it stays at 1 hp.
+    const spared = !lethal && dealt - absorbed >= target.hp && cheatsDeath(target);
+    target.hp = lethal || spared ? 1 : Math.max(0, target.hp - (dealt - absorbed));
+    // Pharah's part: a follow-up projectile, queued (a follow-up never follows up again).
+    if (dealer?.volley && dealer.side !== target.side && dealt > 0 && !volleying) pendingVolleys.push({ by: dealer, target });
     if (dealer && dealer.side !== target.side) target.lastDealer = dealer.id;
+    // A brittle freeze breaks on any damage: the stun ends now and the blast is queued (it breaks nothing again).
+    const sh = target.shatter;
+    if (sh && dealt > 0 && target.hp > 0) {
+      target.shatter = null;
+      if (t < sh.until && t < target.stunnedUntil) {
+        target.stunnedUntil = t;
+        events.push({ t, type: 'stun', id: target.id, by: sh.by.id, until: t });
+        pendingShatters.push({ ...sh, target });
+      }
+    }
     // Blade Armor: queued, sent back once this hit is done (a reflection never reflects again).
     if (target.vengeance && dealer && dealer.side !== target.side && dealt > 0 && !reflecting) pendingVengeance.push({ holder: target, attacker: dealer, taken: dealt });
     if (dealer && dealer.side !== target.side && dealt > 0 && !countering && reacts(target)) pendingCounters.push({ holder: target, attacker: dealer });
@@ -546,6 +609,8 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     reactToDamage(target, t);
     flushShares();
     flushVengeance(t);
+    flushVolleys(t);
+    flushShatters(t);
     flushCounters();
   }
 
@@ -568,6 +633,20 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
         if (low) {
           events.push({ t, type: 'effect', effect: 'frostmercy', by: killer.id, target: low.id, damage: 0, hp: low.hp });
           api.heal(low, low.maxHp * killer.killHeal, killer);
+        }
+      }
+      // Dragonslayer: a member's kill shields and strengthens every member ally, stacking, for the rest of the fight.
+      const spree = killer?.spree;
+      if (killer && spree && killer.side !== target.side) {
+        for (const f of fighters) {
+          if (f.side !== killer.side || f.hp <= 0 || f.spree?.trait !== spree.trait) continue;
+          f.shields.push({ effect: spree.trait, amount: Math.round(f.maxHp * spree.shield), until: MAX_COMBAT_TICKS, onEnd: null });
+          shieldEvent(f);
+          f.stats = applyMods(f.stats, [
+            { stat: 'atk', add: f.spree.baseAtk * spree.atk },
+            { stat: 'ap', add: f.spree.baseAp * spree.atk },
+          ]);
+          events.push({ t, type: 'buff', id: f.id, by: killer.id, effect: spree.trait });
         }
       }
       // Ruby's Cloak: its marked enemy fell.
@@ -832,6 +911,19 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     for (const e of hit) afterDamage(e, t);
   }
 
+  // Supreme Crown: every basic attack also hits its target and the enemies around it, adaptive.
+  function supremeSplash(f: SimFighter, target: SimFighter): void {
+    const s = f.supreme;
+    if (!s) return;
+    const hit = fighters.filter((e) => e.side !== f.side && e.hp > 0 && !hidden(e) && dist(e, target) <= s.radius);
+    for (const e of hit) {
+      const dealt = damage(e, adaptivePower(f.stats) * s.splash, 'adaptive', f);
+      events.push({ t, type: 'effect', effect: 'supreme', by: f.id, target: e.id, damage: dealt, hp: e.hp });
+      leech(f, dealt, false, t);
+    }
+    for (const e of hit) afterDamage(e, t);
+  }
+
   // Meltdown Armor: a hero that dies blasts the enemies on the tiles around it with a share of its max hp, magic.
   // A kill can set off the next blast.
   function kamikazeBlast(f: SimFighter, t: number): void {
@@ -935,7 +1027,7 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     if (!ice || ++f.arrows < ice.every) return;
     f.arrows = 0;
     const hit = fighters
-      .filter((e) => e.side !== f.side && e.hp > 0 && t >= e.frozen.until)
+      .filter((e) => e.side !== f.side && e.hp > 0 && !hidden(e))
       .sort((x, y) => (x === target ? -1 : y === target ? 1 : dist(f, x) - dist(f, y) || x.id - y.id))
       .slice(0, ice.targets);
     for (const e of hit) {
@@ -962,6 +1054,85 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
       countering = true;
       SKILLS[UNIT_BY_ID[holder.defId].skill!].onDamaged!(api, holder, attacker);
       countering = false;
+    }
+  }
+  const pendingShatters: { by: SimFighter; target: SimFighter; raw: number; effect: string }[] = [];
+  function flushShatters(t: number): void {
+    while (pendingShatters.length) {
+      const { by, target, raw, effect } = pendingShatters.shift()!;
+      if (target.hp <= 0) continue;
+      const done = damage(target, raw, 'physical', by);
+      events.push({ t, type: 'effect', effect, by: by.id, target: target.id, damage: done, hp: target.hp });
+      afterDamage(target, t);
+    }
+  }
+  const pendingVolleys: { by: SimFighter; target: SimFighter }[] = [];
+  let volleying = false;
+  function flushVolleys(t: number): void {
+    while (pendingVolleys.length && !volleying) {
+      const { by, target } = pendingVolleys.shift()!;
+      if (by.hp <= 0 || target.hp <= 0) continue;
+      volleying = true;
+      const done = damage(target, by.stats.ap * by.volley, 'magic', by);
+      volleying = false;
+      events.push({ t, type: 'effect', effect: 'mechaVolley', by: by.id, target: target.id, damage: done, hp: target.hp });
+      afterDamage(target, t);
+    }
+  }
+  function cheatsDeath(f: SimFighter): boolean {
+    if (!f.undying) return false;
+    if (f.undying.until < 0) {
+      f.undying.until = t + f.undying.ticks;
+      events.push({ t, type: 'effect', effect: 'mechaUndying', by: f.id, target: f.id, damage: 0, hp: 1 });
+      api.buff(f, [{ stat: 'attackSpeed', add: f.undying.speed }], f.undying.speedSeconds, 'mechaUndying', f);
+    }
+    return t < f.undying.until;
+  }
+  // Fairy Tail at 10: per side, ice and fire in turn on every enemy (true damage; the freeze is credited to a living member).
+  const storms = ([0, 1] as const).flatMap((side) =>
+    Object.entries(traits[side]).flatMap(([id, level]) => {
+      const s = TRAITS[id].storm?.(level);
+      return s ? [{ side, trait: id, ...s, every: Math.round(s.every * TICKS_PER_SECOND), n: 0 }] : [];
+    }),
+  );
+  function fireStorms(t: number): void {
+    for (const s of storms) {
+      if (t === 0 || t % s.every !== 0) continue;
+      const caller = fighters.find((f) => f.side === s.side && f.hp > 0 && f.owner === null && UNIT_BY_ID[f.defId].traits.includes(s.trait));
+      if (!caller) continue; // no member left to call it down
+      const ice = s.n++ % 2 === 0;
+      for (const e of fighters) {
+        if (e.side === s.side || e.hp <= 0) continue;
+        const dealt = damage(e, e.maxHp * (ice ? s.iceHp : s.fireHp), 'pure', null);
+        events.push({ t, type: 'effect', effect: ice ? 'fairyIce' : 'fairyFire', by: caller.id, target: e.id, damage: dealt, hp: e.hp });
+        afterDamage(e, t);
+        if (ice && e.hp > 0) disable(e, s.freeze, caller);
+      }
+    }
+  }
+  // Grok's part: every so often, the super mecha stuns the enemies next to it.
+  function fireQuakes(t: number): void {
+    for (const f of fighters) {
+      if (!f.quake || f.hp <= 0 || t === 0 || t % f.quake.every !== 0) continue;
+      for (const e of fighters) {
+        if (e.side === f.side || e.hp <= 0 || dist(e, f) > 1) continue;
+        if (disable(e, f.quake.stun, f)) events.push({ t, type: 'effect', effect: 'mechaQuake', by: f.id, target: e.id, damage: 0, hp: e.hp });
+      }
+    }
+  }
+  // Skywrath Spear's Thundergod's Spear: on its tick, each bolt strikes a random living enemy.
+  function fireThunderGods(t: number): void {
+    for (const f of fighters) {
+      const g = f.thunderGod;
+      if (!g || f.hp <= 0 || t !== g.at) continue;
+      for (let n = 0; n < g.bolts; n++) {
+        const foes = fighters.filter((e) => e.side !== f.side && e.hp > 0 && !hidden(e));
+        if (!foes.length) break;
+        const e = foes[nextInt(rng, foes.length)];
+        const dealt = damage(e, g.flat + Math.max(f.stats.atk, f.stats.ap) * g.share, 'pure', f);
+        events.push({ t, type: 'effect', effect: 'thundergod', by: f.id, target: e.id, damage: dealt, hp: e.hp });
+        afterDamage(e, t);
+      }
     }
   }
   const pendingVengeance: { holder: SimFighter; attacker: SimFighter; taken: number }[] = [];
@@ -1026,6 +1197,8 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     for (const f of fighters) if (f.hp > 0 && t < f.frozen.until) api.heal(f, f.frozen.healPerTick);
   }
   const frozen = (f: SimFighter) => t < f.frozen.until;
+  // Can't be targeted or hurt: frozen, or Lung's untargetable leap (which still acts).
+  const hidden = (f: SimFighter) => frozen(f) || t < f.untargetableUntil;
 
   // Dominance Ice: every living holder slows the enemies around it. The slow is a timed buff renewed once it's
   // half spent (one event per renewal, so the stage keeps its ring), so it lingers a moment after an enemy
@@ -1089,7 +1262,7 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
   function fireHunts(t: number): void {
     for (const f of hunters) {
       if (f.hp <= 0 || t < f.huntNext) continue;
-      const marker = fighters.find((m) => m.side === f.side && m.marked !== null && fighters[m.marked].hp > 0 && !frozen(fighters[m.marked]));
+      const marker = fighters.find((m) => m.side === f.side && m.marked !== null && fighters[m.marked].hp > 0 && !hidden(fighters[m.marked]));
       if (!marker) continue;
       const prey = fighters[marker.marked!];
       f.huntNext = t + Math.round(f.hunt!.every * TICKS_PER_SECOND);
@@ -1160,9 +1333,23 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
       if (ex.hp <= 0 || ex.side === target.side || dist(ex, target) > 1 || target.hp >= target.maxHp * ex.gift) continue;
       return execute(ex, target, 'gift', t);
     }
+    // Balman's part: whoever last hurt it, a super mecha, executes it under its threshold.
+    const last = target.lastDealer === null ? null : fighters[target.lastDealer];
+    const cut = last?.mechaExecute;
+    if (last && cut && last.hp > 0 && !hidden(target) && target.hp < target.maxHp * cut.below) {
+      const near = fighters.filter((e) => e !== target && e.side === target.side && e.hp > 0 && dist(e, target) <= 1);
+      execute(last, target, 'mechaExecute', t);
+      for (const e of near) {
+        if (e.hp <= 0) continue;
+        const dealt = damage(e, adaptivePower(last.stats) * cut.splash, 'adaptive', last);
+        events.push({ t, type: 'effect', effect: 'mechaSplash', by: last.id, target: e.id, damage: dealt, hp: e.hp });
+        reactToDamage(e, t);
+      }
+      return;
+    }
     // Divine Execution (never through Winter Crown's freeze): the executed one's neighbours take true damage.
     const by = target.lastDealer === null ? null : fighters[target.lastDealer];
-    if (!by?.execute || t < target.frozen.until || target.hp >= target.maxHp * by.execute) return;
+    if (!by?.execute || hidden(target) || target.hp >= target.maxHp * by.execute) return;
     const around = fighters.filter((e) => e !== target && e.side === target.side && e.hp > 0 && dist(e, target) <= 1);
     execute(by, target, 'divineExecution', t);
     for (const e of around) {
@@ -1208,9 +1395,9 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
 
   // What skills may do; each call goes through the same paths as attacks and effects.
   const api: SkillApi = {
-    enemiesOf: (f) => fighters.filter((e) => e.side !== f.side && e.hp > 0 && !frozen(e)),
+    enemiesOf: (f) => fighters.filter((e) => e.side !== f.side && e.hp > 0 && !hidden(e)),
     nearestEnemy: (f) => {
-      const enemies = fighters.filter((e) => e.side !== f.side && e.hp > 0 && !frozen(e));
+      const enemies = fighters.filter((e) => e.side !== f.side && e.hp > 0 && !hidden(e));
       return enemies.length ? nearest(f as SimFighter, enemies) : null;
     },
     occupant: (p) => {
@@ -1262,6 +1449,12 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     alliesOf: (f) => fighters.filter((e) => e.side === f.side && e.hp > 0),
     random: (n) => nextInt(rng, n),
     giveMana: (who, amount) => gainMana(fighters[who.id], amount),
+    drainMana: (who, amount) => {
+      const f = fighters[who.id];
+      f.mana = Math.max(0, f.mana - amount);
+    },
+    hasMark: (who, kind) => Object.values(fighters[who.id].marks).some((kinds) => kinds.includes(kind)),
+    heroesOnBoard: (who, traitId) => new Set([home, away][who.side].board.flatMap((u) => (u && UNIT_BY_ID[u.defId].traits.includes(traitId) ? [u.defId] : []))).size,
     attack: (who, at, mult, mana = true) => {
       const f = fighters[who.id];
       const target = fighters[at.id];
@@ -1308,6 +1501,16 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     },
     stun: (who, seconds, by) => {
       disable(fighters[who.id], seconds, fighters[by.id]);
+    },
+    brittleFreeze: (who, seconds, by, raw, effect) => {
+      const f = fighters[who.id];
+      if (disable(f, seconds, fighters[by.id], effect)) f.shatter = { by: fighters[by.id], raw, until: f.stunnedUntil, effect: `${effect}Shatter` };
+    },
+    untargetable: (who, seconds) => {
+      const f = fighters[who.id];
+      f.untargetableUntil = Math.max(f.untargetableUntil, t + Math.round(seconds * TICKS_PER_SECOND));
+      for (const e of fighters) if (e.target === f) e.target = null;
+      events.push({ t, type: 'buff', id: f.id, by: f.id, effect: 'untargetable', until: f.untargetableUntil });
     },
     heal: (who, amount, by) => {
       const f = fighters[who.id];
@@ -1399,11 +1602,20 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
         iceArrow: null,
         arrows: 0,
         killHeal: 0,
+        quake: null,
+        marker: null,
+        marks: {},
+        volley: 0,
+        undying: null,
+        mechaExecute: null,
+        spree: null,
         killer: null,
         lastDealer: null,
         vengeance: 0,
         thunder: null,
         thunderReady: 0,
+        thunderGod: null,
+        supreme: null,
         provoke: null,
         provoked: 0,
         flurry: null,
@@ -1419,6 +1631,8 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
         scorch: null,
         freeze: null,
         frozen: { until: 0, healPerTick: 0 },
+        shatter: null,
+      untargetableUntil: 0,
         stacking: [],
         taunt: null,
         buffs: [],
@@ -1567,6 +1781,9 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
       events.push({ t, type: 'skill', id: f.id, skill });
       casting = f;
       SKILLS[skill].cast(api, f, target);
+      // Frost Rider: the mount's part when its rider casts.
+      const mountSkill = f.mount && UNIT_BY_ID[f.mount.defId].skill;
+      if (mountSkill) SKILLS[mountSkill].ridden?.(api, f, f.mount!.star);
       casting = null;
       castPerks(f);
     } else if (cast) {
@@ -1609,8 +1826,6 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
   let countering = false;
   // Weapon Master: basic attacks each one has made (only counted for those with a Masterstroke), and the
   // fighter whose Masterstroke is landing right now (its damage ignores some defense).
-  const strokes = new Map<number, number>();
-  let striking: SimFighter | null = null;
 
   function basicAttack(f: SimFighter, target: SimFighter, t: number, again: boolean, mult = 1, mana = true): void {
     // Shred lands before the damage, so the first hit already benefits.
@@ -1620,30 +1835,15 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     // Physical attackers hit with attack, magic attackers with magic attack.
     const type = UNIT_BY_ID[f.defId].attackType ?? 'physical';
     const power = type === 'magic' ? f.stats.ap : f.stats.atk;
-    // Masterstroke: every few basic attacks hits harder, through some defense, and heals.
-    let master = false;
-    if (f.stats.masterstroke > 0) {
-      const n = (strokes.get(f.id) ?? 0) + 1;
-      strokes.set(f.id, n);
-      master = n % WEAPON_MASTER.every === 0;
-    }
-    striking = master ? f : null;
-    const dealt = damage(target, power * mult * (1 + f.stats.basicAmp) * (crit ? f.stats.critDamage : 1) * (master ? 1 + f.stats.masterstroke : 1), type, f);
-    striking = null;
+    const dealt = damage(target, power * mult * (1 + f.stats.basicAmp) * (crit ? f.stats.critDamage : 1), type, f);
     if (mana) gainMana(f, MANA_PER_ATTACK + f.attackMana);
     stackUp(f, 'basic');
-    hitEvent(f, target, t, 'attack', dealt, crit, again, master);
+    hitEvent(f, target, t, 'attack', dealt, crit, again);
     leech(f, dealt, true, t);
-    if (master && f.stats.masterSteal > 0 && f.hp > 0) {
-      const amount = Math.min(f.maxHp - f.hp, Math.round(dealt * f.stats.masterSteal * healMult(f)));
-      if (amount > 0) {
-        f.hp += amount;
-        events.push({ t, type: 'heal', id: f.id, amount, hp: f.hp });
-      }
-    }
     engulf(f, target);
     rage(f, target);
     thunderStrike(f, target);
+    supremeSplash(f, target);
     iceVolley(f, target);
     ignite(f, target);
     if (dealt > 0) sheepOnHit(f, target);
@@ -1663,6 +1863,15 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
       const raw = power * mult * (1 + f.stats.basicAmp) * m.mirror * (crit ? f.stats.critDamage : 1);
       hitEvent(m, target, t, 'attack', damage(target, raw, type, m), crit, again);
     }
+    // Fairy Tail: a mark on the target, up to the trait's max.
+    // Each hero puts its own kind, once per enemy; the trait's max caps how many kinds an enemy carries.
+    if (f.marker && target.hp > 0 && target.side !== f.side) {
+      const kinds = (target.marks[f.marker.trait] ??= []);
+      if (!kinds.includes(f.marker.kind) && kinds.length < f.marker.max) {
+        kinds.push(f.marker.kind);
+        events.push({ t, type: 'mark', id: target.id, effect: f.marker.trait, count: kinds.length });
+      }
+    }
     const skill = UNIT_BY_ID[f.defId].skill;
     if (skill) SKILLS[skill].onBasicHit?.(api, f, target);
     const theirs = UNIT_BY_ID[target.defId].skill;
@@ -1670,7 +1879,7 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
   }
 
   // Logs an attack or placeholder cast, then lets the target react (mana, death, triggers).
-  function hitEvent(f: SimFighter, target: SimFighter, t: number, type: 'attack' | 'cast', dealt: number, crit: boolean, again = false, master = false): void {
+  function hitEvent(f: SimFighter, target: SimFighter, t: number, type: 'attack' | 'cast', dealt: number, crit: boolean, again = false): void {
     gainMana(target, MANA_PER_HIT_TAKEN * (1 + target.hurtMana));
     events.push({
       t,
@@ -1683,7 +1892,6 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
       targetMana: Math.floor(target.mana),
       ...(crit && { crit: true }),
       ...(again && { again: true }),
-      ...(master && { master: true }),
     });
     afterDamage(target, t);
   }
@@ -1985,6 +2193,9 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     }
     firePulses(t);
     fireItemPulses(t);
+    fireQuakes(t);
+    fireThunderGods(t);
+    fireStorms(t);
     fireLoveBeams(t);
     fireRepeats(t);
     fireGround(t);
@@ -2012,14 +2223,14 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
       // A duelist sees only its opponent; nobody else sees a duelist.
       const enemies = dueling(f)
         ? [fighters[f.duel!.with]]
-        : fighters.filter((e) => e.side !== f.side && e.hp > 0 && !frozen(e) && !dueling(e));
+        : fighters.filter((e) => e.side !== f.side && e.hp > 0 && !hidden(e) && !dueling(e));
       if (enemies.length === 0) continue;
 
       // A taunted unit goes after its taunter; otherwise it sticks with its target while alive and in range.
       const taunter = f.taunt && t < f.taunt.until ? fighters[f.taunt.by] : null;
       if (dueling(f)) f.target = enemies[0];
-      else if (taunter && taunter.hp > 0 && !frozen(taunter) && !dueling(taunter)) f.target = taunter;
-      else if (!f.target || f.target.hp <= 0 || frozen(f.target) || dueling(f.target) || dist(f, f.target) > f.stats.range) f.target = nearest(f, enemies);
+      else if (taunter && taunter.hp > 0 && !hidden(taunter) && !dueling(taunter)) f.target = taunter;
+      else if (!f.target || f.target.hp <= 0 || hidden(f.target) || dueling(f.target) || dist(f, f.target) > f.stats.range) f.target = nearest(f, enemies);
       const target = f.target;
 
       // A duelist: basic attacks only, whatever it is.

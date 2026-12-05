@@ -12,6 +12,7 @@ export interface SkillFighter extends Point {
   chosen: string | null; // id of the trait whose chosen unit (e.g. Storyweaver protagonist) this is, if active
   stats: Stats;
   skill: Record<string, number>; // the skill's own memory for this fight (e.g. casts so far)
+  readonly mount?: { defId: string; star: number }; // Frost Rider: set while it rides a mount
 }
 
 // What combat lets a skill do. Everything goes through here so events, deaths, triggers
@@ -68,6 +69,11 @@ export interface SkillApi {
   dropAggro(f: SkillFighter): void;
   // Stuns `target` for `seconds` (a longer stun it already has wins).
   stun(target: SkillFighter, seconds: number, by: SkillFighter): void;
+  // A freeze (a stun, refused like one) that the next damage it takes breaks: it thaws and blows up for `raw`
+  // physical from `by` (effect `${effect}Shatter`).
+  brittleFreeze(target: SkillFighter, seconds: number, by: SkillFighter, raw: number, effect: string): void;
+  // For `seconds`, `f` can't be targeted or damaged, but still moves, attacks and casts.
+  untargetable(f: SkillFighter, seconds: number): void;
   // Restores up to `amount` hp (never past max), credited to `by` (else the target). Returns how much it actually healed.
   heal(target: SkillFighter, amount: number, by?: SkillFighter): number;
   // `f` makes a full basic attack on `target` right now, at any range: it can crit, roll Fighter's
@@ -85,6 +91,13 @@ export interface SkillApi {
   canAct(f: SkillFighter): boolean;
   // Gives `f` mana (up to its max).
   giveMana(f: SkillFighter, amount: number): void;
+  // Takes up to `amount` mana from `f` (never below 0).
+  drainMana(f: SkillFighter, amount: number): void;
+  // Whether `f` carries a mark of `kind` (a hero's mark kind, see UnitDef.markKind).
+  hasMark(f: SkillFighter, kind: string): boolean;
+  // How many distinct heroes of `traitId` (their own trait: orbs and the like don't count) `f`'s side had on the
+  // board when the fight started.
+  heroesOnBoard(f: SkillFighter, traitId: string): number;
   // A random integer in [0, n), from the fight's seeded randomness (fights still replay exactly).
   random(n: number): number;
   // Living allies of `f` (itself included).
@@ -121,6 +134,9 @@ export interface SkillDef {
   // whichever of its attack and magic attack is higher).
   damage?: Record<string, DamageType | 'attack'>;
   cast(api: SkillApi, caster: SkillFighter, target: SkillFighter): void;
+  // Frost Rider: a mount's skill, while it's ridden: runs each time its rider casts (the mount itself never does).
+  // `star` is the mount's.
+  ridden?(api: SkillApi, rider: SkillFighter, star: number): void;
   // A passive: runs once when the fight starts (positions are the starting ones).
   atStart?(api: SkillApi, caster: SkillFighter): void;
   // Runs `atStart` after every other skill's: for passives that move the unit (a leap), so buffs that
@@ -129,6 +145,9 @@ export interface SkillDef {
   // A passive execute: an enemy on the tiles around it that is damaged and left below this share of
   // its max hp (per star) dies on the spot, through shields.
   executeBelow?: number[];
+  // A passive: the first time it would die each fight, it can't die for `seconds` and gains `speed` attack speed
+  // for `speedSeconds` (the same as Agus's Titan part).
+  undying?: { seconds: number; speed: number; speedSeconds: number };
   // A passive: runs when an enemy's basic attack hits this unit (and it survives). Not for counters.
   onAttacked?(api: SkillApi, caster: SkillFighter, attacker: SkillFighter): void;
   // A passive: runs after this unit takes damage from an enemy, any source (and it survives), once per hit.

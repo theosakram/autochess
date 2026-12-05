@@ -16,9 +16,11 @@ export const PORTRAITS: Record<string, string> = {
 
   luoyi: '🏮',
   natalie: '😱',
+  selena: '🌙',
   ginger: '🦉',
   harley: '👤',
   belle: '🖋️',
+  marsha: '🥊',
   angela: '💃',
   zhuxin: '🌋',
   mia: '👺',
@@ -36,6 +38,7 @@ export const PORTRAITS: Record<string, string> = {
   hilman: '🗡️',
   edith: '🏺',
   tig: '🗝️',
+  johnson: '🎩',
   aldo: '✊',
   pacquiao: '👊',
 
@@ -49,6 +52,9 @@ export const PORTRAITS: Record<string, string> = {
   gourd: '🧞',
   gufron: '🌪️',
   zhizong: '🦸',
+  popol: '🧣',
+  leomord: '🪖',
+  irina8: '❄️',
   irina: '❄️',
   altus: '📕',
 
@@ -71,6 +77,38 @@ export const PORTRAITS: Record<string, string> = {
   kenarok: '🐍',
   roro: '🧜',
   gadjahmada: '🐘',
+  gadjahmada8: '🐘', // the same hero, season 8's
+  grok: '🦍',
+  hellcat: '😼',
+  bruno: '🦾',
+  agus: '🥷',
+  pharah: '🚀',
+  wendy: '🌬️',
+  juvia: '💧',
+  erza: '🦸‍♀️',
+  gray: '🧊',
+  lucy: '🔑',
+  natsu: '🔥',
+  valar: '🐉',
+  kimmie: '🔫',
+  lung: '🐊',
+  zhuyong: '🐅',
+  lapulapu: '🏝️',
+  tereza: '🚩',
+  jawbreaker: '🦴',
+  balman8: '🦅', // season 8's Balman shares the name
+  angela8: '💃', // so does season 8's Angela
+  katarina8: '🧙', // and Katarina
+  eudora8: '🍃', // and Eudora
+  siyunyin8: '🦎', // and Si Yun Yin
+  valentina: '🔮',
+  valentinacopy: '🔮', // her copies look like her
+  kupa: '🐻',
+  barbiel: '🐎',
+  leo: '🦁',
+  mathilda8: '📖', // and Mathilda
+  altus8: '📕', // and Altus
+  hilman8: '🗡️', // and Hilman
 
   mythbeast: '🦄',
   spiritarcher: '🦋',

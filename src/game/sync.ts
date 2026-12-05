@@ -1,4 +1,5 @@
 import { payTwilight } from './twilight';
+import { settleRiders } from './mount';
 import { syncBeast, syncMarks } from './commanders';
 import { syncItems } from './inventory';
 import { EQUIPMENT } from './items';
@@ -14,9 +15,11 @@ import type { GameState, Player } from './types';
 import type { StackReward } from './traits/types';
 import { UNIT_BY_ID } from './units';
 import { syncRitual } from './ritual';
+import { seasonOf, unitInSeason } from './seasons';
 
 // Run after anything that changes a player's units, and at round start: items, counters, rewards.
 export function syncPlayer(state: GameState, p: Player): void {
+  settleRiders(p);
   syncBeast(state, p);
   syncJohnnie(state, p);
   syncMirrorBar(p);
@@ -114,13 +117,17 @@ export function deliverGifts(state: GameState, p: Player, force = false): void {
   }
 }
 
+// A trait's reward units in the match's season (season 8's Necromancer keeps only some Plane Wanderers).
+export const rewardOptions = (state: GameState, id: string): string[] =>
+  (TRAITS[id].stacks?.rewardUnits ?? []).filter((u) => unitInSeason(UNIT_BY_ID[u], seasonOf(state)));
+
 // This player's reward unit for a trait, the same all game once set, whatever happens to the units. With
 // `rewardChoices` > 1, that many different options are rolled once (when its counter first appears) and the
 // player picks one (pickReward); until then there's none, and its unit rewards wait.
 export function rewardUnit(state: GameState, p: Player, id: string): string | undefined {
   const rule = TRAITS[id].stacks;
-  const options = rule?.rewardUnits;
-  if (!options?.length) return undefined;
+  const options = rewardOptions(state, id);
+  if (!options.length) return undefined;
   if (p.rewardUnit?.[id]) return p.rewardUnit[id];
   const choices = Math.min(rule!.rewardChoices ?? 1, options.length);
   if (choices <= 1) return ((p.rewardUnit ??= {})[id] = options[nextInt(state, options.length)]);
