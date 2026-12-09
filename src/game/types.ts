@@ -28,8 +28,8 @@ export interface UnitDef {
   mergeSize?: number; // same-star copies that merge into the next star (default 3)
   freeSlot?: true; // doesn't count toward the board limit (level)
   summon?: true; // only exists inside a fight, summoned by a skill: never owned, shown or sold
-  // A commander's board piece (e.g. Lukas's Divine Beast): placed like a unit, but takes no slot, never
-  // fights, counts, sells or holds anything. See commanders/.
+  // A commander's board piece (Lukas's Sacred Beast): fights, but takes no slot, never leaves the board,
+  // counts as a hero, sells or holds anything. See commanders/.
   piece?: true;
   monster?: true; // only fights in monster rounds (see monsters.ts): never owned, shown or sold
   // Gets this trait's member bonuses without being a member or counting toward it (like an item bearer).
@@ -188,6 +188,9 @@ export interface Player {
   altars?: Partial<Record<'altar' | 'secondAltar', number>>; // Dyroth's altars: the round each next earns a use, once one is spent
   altarUses?: Partial<Record<'altar' | 'secondAltar', number>>; // uses banked when the last one was spent
   altarLast?: { key: 'altar' | 'secondAltar'; offered: string; gifts: string[] }; // the latest offering, for the UI
+  // Lukas's Sacred Beast: exp and the flat stats eaten so far, the round it was last fed, and the latest feed.
+  odette?: { offer: string[]; trait: string | null; rewarded?: true }; // Odette: the factions on offer, the one blessed, the card's heroes given
+  beast?: { exp: number; atk: number; ap: number; hp: number; fedRound?: number; last?: { defId: string; gold: number } };
   // Heroes marked by commander powers (Kagura's umbrella and dance), by mark kind. See commanders/.
   marks?: Partial<Record<'ward' | 'boost' | 'halo' | 'halo2' | 'iceArrow' | 'cable', { uid: number; defId: string } | null>>;
 }

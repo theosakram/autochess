@@ -23,7 +23,7 @@ import { fieldStats } from './inventory';
 import { syncPlayer } from './sync';
 import { ENHANCER } from './enhancer';
 import { playerTraits, TRAITS, unitStats } from './traits';
-import { simulateCombat, defenseMult } from './combat';
+import { simulateCombat } from './combat';
 import { BOARD_COLS, COMMANDER_CARD_ROUND, roundAt, WIN_GOLD } from './config';
 import { createGame, resolveCombat, startRound } from './game';
 import { cardRolls, payPrize, PRIZE_VALUES } from './luckyDice';
@@ -31,7 +31,7 @@ import { addXp, boardCount, burnGold, heroCapOf, interestOf, roundIncome, xpToNe
 import type { GameState, Player, Unit } from './types';
 import { openTreasure, raisedTier } from './treasure';
 import { offerPowerCards, powerPool } from './powerCards';
-import { AURORA, HARLEY, LANCE, MOSCOW, VAL, ZHU_YONG } from './commanders';
+import { AURORA, HARLEY, LANCE, MOSCOW, ODETTE, VAL, ZHU_YONG } from './commanders';
 import { ritualLeft } from './ritual';
 import { ALTAR_REWARD_BY_ID, altarCharges } from './demonAltar';
 import { nextFullHouses } from './tierShop';
@@ -175,14 +175,13 @@ describe('commanders', () => {
     expect(boardCount(p)).toBe(before);
   });
 
-  test("the beast can't be sold, benched, or (innate) put on the front row", () => {
+  test("the beast can't be sold or benched, but may stand on any row", () => {
     const state = game();
     const p = state.players[0];
     const from = { area: 'board' as const, index: beastCell(p) };
     expect(applyAction(state, p.id, { type: 'sell', from }).ok).toBe(false);
     expect(applyAction(state, p.id, { type: 'move', from, to: { area: 'bench', index: 7 } }).ok).toBe(false);
-    expect(applyAction(state, p.id, { type: 'move', from, to: { area: 'board', index: 3 } }).ok).toBe(false);
-    expect(applyAction(state, p.id, { type: 'move', from, to: { area: 'board', index: BOARD_COLS + 3 } }).ok).toBe(true);
+    expect(applyAction(state, p.id, { type: 'move', from, to: { area: 'board', index: 3 } }).ok).toBe(true);
     // Swapping a unit into its cell can't push it onto the bench either.
     p.bench[0] = { uid: 999, defId: 'cici', star: 1 };
     expect(applyAction(state, p.id, { type: 'move', from: { area: 'bench', index: 0 }, to: { area: 'board', index: beastCell(p) } }).ok).toBe(false);
@@ -207,7 +206,7 @@ describe('commanders', () => {
     expect(p.cardRerolled).toBeUndefined();
   });
 
-  test('round 2 offers the own card first; Vanguard Beast on Lukas upgrades the beast and frees the front row', () => {
+  test('round 2 offers the own card first; Vanguard Beast on Lukas pays 12 gold and buffs the beast', () => {
     const state = game();
     const p = state.players[0];
     while (state.round < COMMANDER_CARD_ROUND) {
@@ -216,11 +215,16 @@ describe('commanders', () => {
     }
     expect(p.cardOffer?.[0]).toBe('lukas');
     expect(applyAction(state, p.id, { type: 'pickCard', card: 'nobody' }).ok).toBe(false);
+    const gold = p.gold;
+    const beast = p.board[beastCell(p)]!.uid;
+    const before = fieldStats(p, playerTraits(p)).get(beast)!;
     expect(applyAction(state, p.id, { type: 'pickCard', card: 'lukas' }).ok).toBe(true);
     expect(p.cardOffer).toBeUndefined();
     expect(beastOf(p)).toEqual(LUKAS.card);
-    const from = { area: 'board' as const, index: beastCell(p) };
-    expect(applyAction(state, p.id, { type: 'move', from, to: { area: 'board', index: 3 } }).ok).toBe(true);
+    expect(p.gold).toBe(gold + LUKAS.cardGold);
+    const after = fieldStats(p, playerTraits(p)).get(beast)!;
+    expect(Math.abs(after.hp - before.hp * (1 + LUKAS.card.buff))).toBeLessThan(1);
+    expect(Math.abs(after.atk - before.atk * (1 + LUKAS.card.buff))).toBeLessThan(1);
   });
 
   test('an unpicked card is never picked for the player: the offer waits through fights', () => {
@@ -249,88 +253,62 @@ describe('commanders', () => {
   });
 });
 
-describe('the Divine Beast in combat', () => {
-  function fight(front: boolean) {
+describe('the Sacred Beast', () => {
+  const setup = () => {
     const state = game();
-    const [a, b] = state.players;
-    for (const p of state.players) {
-      p.board.fill(null);
-      p.bench.fill(null);
-    }
-    if (front) a.commanderCard = 'lukas';
-    a.board[front ? 3 : 2 * BOARD_COLS + 3] = { uid: 1, defId: BEAST_PIECE, star: 1 };
-    a.board[2 * BOARD_COLS] = { uid: 2, defId: 'knight', star: 1 };
-    // Three enemies side by side in their front row, one far off.
-    for (const [i, cell] of [2, 3, 4].entries()) b.board[cell] = { uid: 10 + i, defId: 'knight', star: 1 };
-    b.board[2 * BOARD_COLS + 6] = { uid: 20, defId: 'knight', star: 1 };
-    return simulateCombat({ rng: 1 }, a, b);
-  }
+    const p = state.players[0];
+    p.bench.fill(null);
+    return { state, p, beast: () => p.board[beastCell(p)]! };
+  };
 
-  test('from the back: beams the densest 3x3, 30% max hp as magic, and stuns; it never fights', () => {
-    const r = fight(false);
-    expect(r.fighters.some((f) => f.defId === BEAST_PIECE)).toBe(false);
-    const hits = r.events.filter((e) => e.type === 'effect' && e.effect === BEAST_PIECE);
-    expect(hits).toHaveLength(3);
-    const knight = r.fighters.find((f) => f.side === 1)!;
-    for (const e of hits) if (e.type === 'effect') expect(e.damage).toBe(Math.round(knight.maxHp * LUKAS.innate.damage * defenseMult(UNIT_BY_ID.knight.mr)));
-    const stunned = r.events.filter((e) => e.type === 'stun' && e.t === 0).map((e) => (e.type === 'stun' ? e.id : -1));
-    expect(stunned.sort()).toEqual(hits.map((e) => (e.type === 'effect' ? e.target : -1)).sort());
-  });
-
-  test('from the front (with the card): the 3 tiles ahead at 50%, tearing defenses, no stun', () => {
-    const r = fight(true);
-    const hits = r.events.filter((e) => e.type === 'effect' && e.effect === BEAST_PIECE);
-    expect(hits).toHaveLength(3);
-    const knight = r.fighters.find((f) => f.side === 1)!;
-    for (const e of hits) if (e.type === 'effect') expect(e.damage).toBe(Math.round(knight.maxHp * LUKAS.card.damage * defenseMult(UNIT_BY_ID.knight.mr)));
-    expect(r.events.some((e) => e.type === 'stun' && e.t === 0)).toBe(false);
-    const torn = r.events.filter((e) => e.type === 'debuff' && e.effect === BEAST_PIECE);
-    expect(torn).toHaveLength(3);
-    for (const e of torn) if (e.type === 'debuff') expect(e.armor).toBeCloseTo(UNIT_BY_ID.knight.armor * LUKAS.card.shred);
-  });
-
-  test("never hurts or stuns its own side, even when its allies are the densest crowd", () => {
-    const state = game();
-    const [a, b] = state.players;
-    for (const p of state.players) {
-      p.board.fill(null);
-      p.bench.fill(null);
-    }
-    // Both beasts out; each side has a tight cluster and a lone unit.
-    for (const [p, uid] of [[a, 100], [b, 200]] as const) {
-      p.board[2 * BOARD_COLS + 3] = { uid, defId: BEAST_PIECE, star: 1 };
-      [1, 2, BOARD_COLS + 1, BOARD_COLS + 2].forEach((cell, i) => (p.board[cell] = { uid: uid + 1 + i, defId: 'knight', star: 1 }));
-      p.board[6] = { uid: uid + 9, defId: 'knight', star: 1 };
-    }
-    const r = simulateCombat({ rng: 1 }, a, b);
-    const pieces = r.events.filter((e) => e.type === 'piece');
-    expect(pieces.map((e) => (e.type === 'piece' ? e.side : -1)).sort()).toEqual([0, 1]);
-    // Every beast hit and opening stun lands on one side only per beast: with both sides symmetric, each
-    // side takes exactly what the other's beast dealt.
-    const side = (id: number) => r.fighters.find((f) => f.id === id)!.side;
-    const hits = r.events.filter((e) => e.type === 'effect' && e.effect === BEAST_PIECE);
-    const per = [0, 1].map((s) => hits.filter((e) => e.type === 'effect' && side(e.target) === s).length);
-    expect(per[0]).toBe(per[1]);
-    expect(per[0]).toBeGreaterThan(0);
-  });
-
-  test('a lone beast only ever hits the other side', () => {
-    const state = game();
-    const [a, b] = state.players;
-    for (const p of state.players) {
-      p.board.fill(null);
-      p.bench.fill(null);
-    }
-    a.board[2 * BOARD_COLS + 3] = { uid: 1, defId: BEAST_PIECE, star: 1 };
-    // Its own side is packed right in front of it; the enemy is a single unit.
-    [BOARD_COLS + 2, BOARD_COLS + 3, BOARD_COLS + 4, 2 * BOARD_COLS + 2, 2 * BOARD_COLS + 4].forEach((cell, i) => (a.board[cell] = { uid: 10 + i, defId: 'knight', star: 1 }));
+  test('it fights, with a 3-gold hero\'s stats', () => {
+    const { state, p } = setup();
+    const [, b] = state.players;
+    b.board.fill(null);
     b.board[3] = { uid: 50, defId: 'knight', star: 1 };
-    const r = simulateCombat({ rng: 1 }, a, b);
-    const side = (id: number) => r.fighters.find((f) => f.id === id)!.side;
-    const hits = r.events.filter((e) => e.type === 'effect' && e.effect === BEAST_PIECE);
-    expect(hits).toHaveLength(1);
-    for (const e of hits) if (e.type === 'effect') expect(side(e.target)).toBe(1);
-    for (const e of r.events) if (e.type === 'stun' && e.t === 0) expect(side(e.id)).toBe(1);
+    const r = simulateCombat({ rng: 1 }, p, b);
+    const f = r.fighters.find((x) => x.defId === BEAST_PIECE && x.side === 0)!;
+    expect(f).toBeDefined();
+    expect(f.maxHp).toBe(UNIT_BY_ID[BEAST_PIECE].hp);
+    expect(r.events.some((e) => e.type === 'attack' && e.id === f.id)).toBe(true);
+  });
+
+  test('feeding a 1-star hero: 15% of its stats, 2-4x its cost in gold, its cost as exp; then hungry for 3 rounds', () => {
+    const { state, p, beast } = setup();
+    const def = UNIT_BY_ID.cici;
+    p.bench[0] = { uid: 900, defId: 'cici', star: 1 };
+    p.bench[1] = { uid: 901, defId: 'cici', star: 2 };
+    const gold = p.gold;
+    const before = fieldStats(p, playerTraits(p)).get(beast().uid)!;
+    expect(applyAction(state, p.id, { type: 'feedBeast', unit: 901 }).ok).toBe(false); // 2★
+    expect(applyAction(state, p.id, { type: 'feedBeast', unit: 900 }).ok).toBe(true);
+    expect(p.bench[0]).toBeNull();
+    const paid = p.gold - gold;
+    expect(paid % def.tier).toBe(0);
+    expect(paid / def.tier).toBeGreaterThanOrEqual(2);
+    expect(paid / def.tier).toBeLessThanOrEqual(4);
+    expect(p.beast!.exp).toBe(def.tier);
+    const after = fieldStats(p, playerTraits(p)).get(beast().uid)!;
+    const eaten = unitStats(def, 1);
+    expect(after.hp - before.hp).toBe(Math.round(eaten.hp * LUKAS.innate.share));
+    expect(after.atk - before.atk).toBe(Math.round(eaten.atk * LUKAS.innate.share));
+    p.bench[0] = { uid: 902, defId: 'cici', star: 1 };
+    expect(applyAction(state, p.id, { type: 'feedBeast', unit: 902 }).ok).toBe(false);
+    state.round += LUKAS.innate.every;
+    expect(applyAction(state, p.id, { type: 'feedBeast', unit: 902 }).ok).toBe(true);
+  });
+
+  test('2★ at 4 exp, 3★ at 10', () => {
+    const { state, p, beast } = setup();
+    p.beast = { exp: LUKAS.stars[0] - 1, atk: 0, ap: 0, hp: 0 };
+    syncPlayer(state, p);
+    expect(beast().star).toBe(1);
+    p.beast.exp = LUKAS.stars[0];
+    syncPlayer(state, p);
+    expect(beast().star).toBe(2);
+    p.beast.exp = LUKAS.stars[1];
+    syncPlayer(state, p);
+    expect(beast().star).toBe(3);
   });
 });
 
@@ -2499,11 +2477,11 @@ describe('Val', () => {
     while (p.level < level) addXp(p, xpToNext(p)! - p.xp);
   };
 
-  test('a Scout charge on reaching each of levels 5 to 10', () => {
+  test('a Scout charge on reaching each of levels 4 to 10', () => {
     const p = valGame().players[0];
-    toLevel(p, 4);
+    toLevel(p, 3);
     expect(p.scoutCharges ?? 0).toBe(0);
-    toLevel(p, 5);
+    toLevel(p, 4);
     expect(p.scoutCharges).toBe(1);
     toLevel(p, 10);
     expect(p.scoutCharges).toBe(VAL.scout.levels.length);
@@ -2638,5 +2616,69 @@ describe('Dracula', () => {
     own.cardOffer = ['dracula'];
     applyAction(d, own.id, { type: 'pickCard', card: 'dracula' });
     expect(Object.keys(own.demonAltars!).sort()).toEqual(['demonAltar', 'demonAltarCard']);
+  });
+});
+
+describe('Odette', () => {
+  const setup = () => {
+    const state = createGame(5, SEEDS);
+    expect(applyAction(state, 'you', { type: 'pickCommander', commander: 'odette' }).ok).toBe(true);
+    const p = state.players[0];
+    p.board.fill(null);
+    p.bench.fill(null);
+    return { state, p };
+  };
+  const members = (state: GameState, trait: string) => UNITS.filter((u) => u.id in state.pool && u.traits.includes(trait));
+
+  test('offers 2 factions that go up to 10; the blessed one counts one more', () => {
+    const { state, p } = setup();
+    expect(p.odette!.offer).toHaveLength(ODETTE.blessing.offer);
+    for (const t of p.odette!.offer) expect(TRAITS[t].kind === 'faction' && TRAITS[t].breakpoints.includes(10)).toBe(true);
+    expect(applyAction(state, 'you', { type: 'pickBlessing', trait: 'mage' }).ok).toBe(false);
+    const trait = p.odette!.offer[0];
+    expect(applyAction(state, 'you', { type: 'pickBlessing', trait }).ok).toBe(true);
+    expect(applyAction(state, 'you', { type: 'pickBlessing', trait }).ok).toBe(false); // once
+    expect(playerTraitCounts(p)[trait]).toBe(1);
+  });
+
+  test("its heroes get hp and hybrid attack by the faction's count; others don't", () => {
+    const { state, p } = setup();
+    const trait = p.odette!.offer[0];
+    applyAction(state, 'you', { type: 'pickBlessing', trait });
+    const hero = members(state, trait)[0];
+    const other = UNITS.find((u) => u.id in state.pool && !u.traits.includes(trait))!;
+    p.board[0] = { uid: 900, defId: hero.id, star: 1 };
+    p.board[1] = { uid: 901, defId: other.id, star: 1 };
+    const levels = playerTraits(p);
+    const s = fieldStats(p, levels).get(900)!;
+    p.odette!.trait = null; // the same board without the blessing (the count drops to 1 too)
+    const plain = fieldStats(p, playerTraits(p)).get(900)!;
+    const o = fieldStats(p, playerTraits(p)).get(901)!;
+    p.odette!.trait = trait;
+    expect(playerTraitCounts(p)[trait]).toBe(2);
+    expect(Math.abs(s.hp - plain.hp * (1 + ODETTE.blessing.hp[0]))).toBeLessThan(1);
+    expect(Math.abs(s.atk - plain.atk * (1 + ODETTE.blessing.hybridAtk[0]))).toBeLessThan(1);
+    expect(fieldStats(p, playerTraits(p)).get(901)!.hp).toBe(o.hp);
+  });
+
+  test('her card: 8 gold now, then a 4g and a 5g hero of the faction once it reaches 6', () => {
+    const { state, p } = setup();
+    const trait = p.odette!.offer[0];
+    applyAction(state, 'you', { type: 'pickBlessing', trait });
+    p.cardOffer = ['odette'];
+    const gold = p.gold;
+    expect(applyAction(state, 'you', { type: 'pickCard', card: 'odette' }).ok).toBe(true);
+    expect(p.gold).toBe(gold + ODETTE.card.gold);
+    const heroes = members(state, trait);
+    const needed = ODETTE.card.at - 1; // Odette is the sixth
+    heroes.slice(0, needed - 1).forEach((u, i) => (p.board[i] = { uid: 950 + i, defId: u.id, star: 1 }));
+    syncPlayer(state, p);
+    expect(p.odette!.rewarded).toBeUndefined();
+    p.board[needed - 1] = { uid: 990, defId: heroes[needed - 1].id, star: 1 };
+    const owned = new Set([...p.bench, ...p.board].map((u) => u?.uid));
+    syncPlayer(state, p);
+    expect(p.odette!.rewarded).toBe(true);
+    const got = [...p.bench, ...p.board].filter((u) => u && !owned.has(u.uid)).map((u) => UNIT_BY_ID[u!.defId].tier as number);
+    expect(got.sort((x, y) => x - y)).toEqual(ODETTE.card.tiers);
   });
 });

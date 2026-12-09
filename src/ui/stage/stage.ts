@@ -630,14 +630,6 @@ export class Stage {
           }
           break;
         }
-        case 'piece': {
-          // The commander piece appears where it stands (yours or theirs), fires, and fades away.
-          const token = makeToken({ defId: e.defId, star: 1, size: this.L.unit, foe: e.side !== mySide });
-          this.place(token.root, at(e));
-          this.layers.units.addChild(token.root);
-          this.tweens.add(900, (k) => (token.root.alpha = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4), () => token.root.destroy());
-          break;
-        }
         case 'projectile': {
           const color = EFFECT_COLORS[e.effect] ?? COLORS.spell;
           const ms = Math.max(1, e.until - e.t) * TICK_MS;

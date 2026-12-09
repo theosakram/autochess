@@ -4,6 +4,7 @@ import { syncBeast, syncMarks } from './commanders';
 import { syncItems } from './inventory';
 import { EQUIPMENT } from './items';
 import { syncJohnnie } from './johnnie';
+import { syncOdette } from './odette';
 import { onTwoStar, syncMirrorBar } from './mirrorBar';
 import { mergeUnits } from './merge';
 import { openMistShop, syncMistOrbs } from './mistShop';
@@ -22,6 +23,7 @@ export function syncPlayer(state: GameState, p: Player): void {
   settleRiders(p);
   syncBeast(state, p);
   syncJohnnie(state, p);
+  syncOdette(state, p); // before gifts are handed out below
   syncMirrorBar(p);
   payTwilight(p);
   syncMarks(p);

@@ -1,6 +1,6 @@
 import { applyAction } from './actions';
 import { freeCell } from './mount';
-import { pickRewards, interestBank, playEssence, placeMarks, playAltars, playBlood, playFreya, playHarley, playVal, playDemonAltars, playRing, playRitual, playJohnnie, playTrove, playTwilight, useOrb } from './bot';
+import { pickRewards, interestBank, playEssence, placeMarks, playAltars, playBlood, playFreya, playHarley, playVal, playDemonAltars, playRing, playRitual, playJohnnie, playBeast, playOdette, playTrove, playTwilight, useOrb } from './bot';
 import { COMMANDERS } from './commanders';
 import { REROLL_COST, STAR_MULT, stageRound } from './config';
 import { equipBlock } from './inventory';
@@ -255,6 +255,8 @@ export function normalBot(state: GameState, p: Player): void {
   pickRewards(state, p);
   playJohnnie(state, p);
   playAltars(state, p);
+  playBeast(state, p);
+  playOdette(state, p);
   playTwilight(state, p);
   playBlood(state, p);
   playHarley(state, p);

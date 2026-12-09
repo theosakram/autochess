@@ -2,6 +2,8 @@ import { bloodMods } from './blood';
 import { enhancedChestOffer } from './demonAltar';
 import { coreHolder, essenceMods } from './essence';
 import { johnnieMods } from './johnnie';
+import { beastMods } from './beast';
+import { blessingMods } from './odette';
 import { enhanceMods } from './freya';
 import { markedUid, powersOf, protectedUids } from './commanders';
 import { BASIC_ITEM_OFFER, MAX_ITEMS_PER_UNIT, stageOf } from './config';
@@ -237,6 +239,10 @@ function resolveField(p: Player, levels: TraitLevels, chosen: Record<string, str
     mods.push(...bloodMods(p, u));
     // Johnson's card: every Johnnie.
     mods.push(...johnnieMods(p, u));
+    // Lukas: what his Sacred Beast has eaten.
+    mods.push(...beastMods(p, u));
+    // Odette: her blessed faction's heroes.
+    mods.push(...blessingMods(p, UNIT_BY_ID[u.defId], honorary, counts));
     // Freya: the blessed role's extra.
     mods.push(...enhanceMods(p, UNIT_BY_ID[u.defId], honorary, levels));
     // Miya: the Ice Arrow hero attacks faster.

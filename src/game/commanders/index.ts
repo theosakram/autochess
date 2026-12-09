@@ -22,11 +22,12 @@ import { kaela } from './kaela';
 import { kagura } from './kagura';
 import { kenzo } from './kenzo';
 import { lance } from './lance';
-import { lukas } from './lukas';
+import { LUKAS, lukas } from './lukas';
 import { lunox } from './lunox';
 import { luoyi } from './luoyi';
 import { miya } from './miya';
 import { nana } from './nana';
+import { odette } from './odette';
 import { ruby } from './ruby';
 import { minos } from './minos';
 import { katarina } from './katarina';
@@ -41,7 +42,7 @@ import { vex } from './vex';
 import type { BeastPower, CommanderDef, CommanderPower } from './types';
 import type { Term } from './terms';
 
-export type { DemonAltarPower, ScoutPower, DuelPower, AltarPower, BeastPower, BloodPower, BoostPower, CommanderDef, EnhancePower, CommanderPower, EchoPower, EssencePower, HurtGoldPower, IceArrowPower, JohnniePower, LoveBeamPower, MirrorBarPower, RallyPower, StarGoldPower, SurvivorGoldPower, TrovePower, ProtectPower, TreasurePower, FrostPower, IdlePrizePower, TierShopPower, RitualPower, LadderPower, TwilightPower, WardPower } from './types';
+export type { BlessingPower, DemonAltarPower, ScoutPower, DuelPower, AltarPower, BeastPower, BloodPower, BoostPower, CommanderDef, EnhancePower, CommanderPower, EchoPower, EssencePower, HurtGoldPower, IceArrowPower, JohnniePower, LoveBeamPower, MirrorBarPower, RallyPower, StarGoldPower, SurvivorGoldPower, TrovePower, ProtectPower, TreasurePower, FrostPower, IdlePrizePower, TierShopPower, RitualPower, LadderPower, TwilightPower, WardPower } from './types';
 export { ALICE } from './alice';
 export { AMON } from './amon';
 export { ANGELA } from './angela';
@@ -57,6 +58,7 @@ export { KAGURA } from './kagura';
 export { KENZO } from './kenzo';
 export { LANCE } from './lance';
 export { LUKAS } from './lukas';
+export { ODETTE } from './odette';
 export { LUNOX } from './lunox';
 export { LUO_YI } from './luoyi';
 export { MIYA } from './miya';
@@ -74,7 +76,7 @@ export { VAL } from './val';
 export { VEX } from './vex';
 export { term, type Term } from './terms';
 
-export const COMMANDERS: Record<string, CommanderDef> = Object.fromEntries([lukas, kagura, angela, kenzo, nana, kaela, ruby, dyroth, lunox, miya, alice, luoyi, johnson, amon, freya, cyclops, guiness, minos, katarina, lung, pacquiao, zhuyong, aurora, harley, moscow, vex, fanny, lance, val, dracula].map((c) => [c.id, c]));
+export const COMMANDERS: Record<string, CommanderDef> = Object.fromEntries([lukas, kagura, angela, kenzo, nana, kaela, ruby, dyroth, lunox, miya, alice, luoyi, johnson, amon, freya, cyclops, guiness, minos, katarina, lung, pacquiao, zhuyong, aurora, harley, moscow, vex, fanny, lance, val, dracula, odette].map((c) => [c.id, c]));
 
 // Every commander's glossary terms, by id (see terms.ts).
 export const TERMS: Record<string, Term> = Object.assign({}, ...Object.values(COMMANDERS).map((c) => c.terms ?? {}));
@@ -83,9 +85,7 @@ export const TERMS: Record<string, Term> = Object.assign({}, ...Object.values(CO
 export const BEAST_PIECE = 'divinebeast';
 
 // Names for the combat effects commanders deal, for the damage meter.
-export const COMMANDER_EFFECTS: Record<string, { icon: string; name: string }> = {
-  [BEAST_PIECE]: { icon: '🦁', name: 'Divine Beast' },
-};
+export const COMMANDER_EFFECTS: Record<string, { icon: string; name: string }> = {};
 
 // The card `cardId` (a commander id) as it works for this player: its own commander's upgrade, or the
 // other face (by default that commander's innate power).
@@ -113,6 +113,8 @@ export function powersOf(p: Player): Omit<CommanderPower, 'pickGold' | 'pickItem
 
 // This player's beast, if any power grants one.
 export const beastOf = (p: Player): BeastPower | null => powersOf(p).beast ?? null;
+// The beast's star, from the exp it has eaten (LUKAS.stars).
+export const beastStar = (p: Player): 1 | 2 | 3 => (1 + LUKAS.stars.filter((n) => (p.beast?.exp ?? 0) >= n).length) as 1 | 2 | 3;
 
 // Hero marks: each is its own pick, made while its power works for the player. They can sit on the
 // same hero or on different ones (shield the tank, boost the carry).
@@ -283,17 +285,10 @@ export function rerollCard(state: GameState, p: Player, slot: number): string | 
   return null;
 }
 
-// Board rows (0 = front) the beast may stand on.
-export const beastRows = (b: BeastPower): number[] => Array.from({ length: BOARD_ROWS }, (_, r) => r).filter((r) => b.frontRow || r > 0);
-
 // Why a commander piece can't be at `to`, or null if it can. Pieces live on the board only.
-export function pieceBlock(p: Player, defId: string, to: Loc): string | null {
+export function pieceBlock(_p: Player, defId: string, to: Loc): string | null {
   if (!UNIT_BY_ID[defId].piece) return null;
   if (to.area !== 'board') return `The ${UNIT_BY_ID[defId].name} stays on the board`;
-  const beast = beastOf(p);
-  if (defId === BEAST_PIECE && beast && !beastRows(beast).includes(Math.floor(to.index / BOARD_COLS))) {
-    return `The ${UNIT_BY_ID[defId].name} can only stand on the back two rows`;
-  }
   return null;
 }
 
@@ -307,7 +302,7 @@ export function arenaBlock(p: Player, board: (Unit | null)[] = p.board): string 
 }
 
 // Puts the beast on the board when a power grants one (back row, as central as it gets), and takes it
-// away when none does. Run on every sync.
+// away when none does; its star follows its exp. Run on every sync.
 export function syncBeast(state: GameState, p: Player): void {
   const beast = beastOf(p);
   const at = p.board.findIndex((u) => u?.defId === BEAST_PIECE);
@@ -315,9 +310,12 @@ export function syncBeast(state: GameState, p: Player): void {
     if (at >= 0) p.board[at] = null;
     return;
   }
-  if (at >= 0) return;
+  if (at >= 0) {
+    p.board[at]!.star = beastStar(p);
+    return;
+  }
   const back = BOARD_ROWS - 1;
-  const order = [...beastRows(beast)].reverse().flatMap((r) => byCentre().map((c) => r * BOARD_COLS + c));
+  const order = Array.from({ length: BOARD_ROWS }, (_, r) => back - r).flatMap((r) => byCentre().map((c) => r * BOARD_COLS + c));
   let cell = order.find((i) => !p.board[i]);
   if (cell === undefined) {
     // Every allowed cell is taken: nudge the unit in the back-centre cell to the bench, or anywhere free.
@@ -329,7 +327,7 @@ export function syncBeast(state: GameState, p: Player): void {
     else if (free >= 0) p.board[free] = bumped;
     else return; // nowhere at all: it shows up once there's room
   }
-  p.board[cell] = { uid: state.nextUid++, defId: BEAST_PIECE, star: 1 };
+  p.board[cell] = { uid: state.nextUid++, defId: BEAST_PIECE, star: beastStar(p) };
 }
 
 // Board columns, middle first.

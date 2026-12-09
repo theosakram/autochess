@@ -212,8 +212,8 @@ export const UNITS: UnitDef[] = [
   { id: 'mistwolf', name: 'Mist Wolf', tier: 1, traits: [], hp: 800, atk: 70, ap: 40, armor: 30, mr: 30, mana: 100, range: 1, attackTicks: 8, shop: false, monster: true },
   { id: 'stonegolem', name: 'Stone Golem', tier: 3, traits: [], hp: 1600, atk: 90, ap: 50, armor: 90, mr: 50, mana: 120, range: 1, attackTicks: 12, shop: false, monster: true },
   { id: 'elderdrake', name: 'Elder Drake', tier: 5, traits: [], hp: 3000, atk: 120, ap: 130, armor: 70, mr: 70, mana: 100, range: 2, attackTicks: 10, attackType: 'magic', shop: false, monster: true },
-  // Lukas's Divine Beast (see commanders/): a board piece that fires once when a fight starts, never a fighter.
-  { id: 'divinebeast', name: 'Divine Beast', tier: 5, traits: [], hp: 1, atk: 0, ap: 0, armor: 0, mr: 0, mana: 100, range: 1, attackTicks: 10, shop: false, freeSlot: true, piece: true },
+  // Lukas's Sacred Beast (see beast.ts): a 3-gold hero's stats, never in the shop, grows by eating heroes.
+  { id: 'divinebeast', name: 'Sacred Beast', tier: 3, traits: [], hp: 2575, atk: 140, ap: 140, armor: 36, mr: 36, mana: 60, range: 1, attackTicks: 13, skill: 'beastmaul', shop: false, freeSlot: true, piece: true, starStats: { hp: [2575, 4635, 8760], atk: [140, 210, 280], ap: [140, 210, 280] } },
   // The only 7-gold unit: in a player's shop (rolled with the 5-golds) once Spectre unlocks it for them.
   { id: 'bossalpha', name: 'Boss Alpha', tier: 7, traits: [SP], seasons: [7, 8], hp: 6500, atk: 370, ap: 370, armor: 36, mr: 36, mana: 50, range: 1, attackTicks: 10, skill: 'spectralcataclysm', locked: true, shopTier: 5, mergeSize: 4, starStats: { hp: [6500, 11700, 80000], atk: [370, 555, 1180], ap: [370, 555, 1180], mana: [50, 50, 20] } },
 ];

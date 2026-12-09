@@ -493,7 +493,7 @@ describe('power card tiers', () => {
     const p = hero.players[0];
     const before = [...p.bench, ...p.board].filter((u) => u !== null).map((u) => u.uid);
     expect(applyAction(hero, p.id, { type: 'pickPower', card: p.powerOffer!.cards[0] }).ok).toBe(true);
-    const fresh = [...p.bench, ...p.board].filter((u) => u !== null && !before.includes(u.uid));
+    const fresh = [...p.bench, ...p.board].filter((u) => u !== null && !before.includes(u.uid) && !UNIT_BY_ID[u.defId].turret); // a turret power card may be on offer too
     expect(fresh).toHaveLength(1);
     expect(UNIT_BY_ID[fresh[0]!.defId].tier as number).toBe(HERO_GIFT_COSTS[0]); // I-2 gives a 3g
 

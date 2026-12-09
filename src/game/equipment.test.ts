@@ -7,7 +7,6 @@ import { effectiveTier, fieldStats } from './inventory';
 import { AEGIS, baseItemOf, BASIC_ITEMS, BERSERKER_FURY, DIVINE_GLAIVE, GLOWING_WAND, HOLY_CRYSTAL, ICE_QUEEN_WAND, DOMINANCE_ICE, ANTIQUE_CUIRASS, GUARDIAN_HELMET, BLADE_ARMOR, THUNDER_BELT, ORACLE, ANCIENT_WRATH, RED_CLOAK, SCYTHE, BLADE_OF_DESPAIR, DEMON_HUNTER_SWORD, EQUIPMENT, GOLDEN_STAFF, HAAS_CLAW, INSPIRE, ITEMS, PURIFY, PURPLE_BUFF, RETRIBUTION, REVITALIZE, SEA_HALBERD, SHEEP_STICK, SPELLBLADE_TALISMAN, THIEF_TOOL, WAR_AXE, WINTER_CROWN } from './items';
 import { stageItems } from './inventory';
 import { applyAction } from './actions';
-import { LUKAS } from './commanders';
 import { BASIC_ITEM_OFFER, BASIC_ITEM_ROUND, TICKS_PER_SECOND } from './config';
 import { MONSTER_ID } from './monsters';
 import { CULT_OF_FIRE, playerTraits, unitStats } from './traits';
@@ -643,26 +642,20 @@ describe('Winter Crown, lethal hit', () => {
       p.bench.fill(null);
       p.items = [];
     }
-    // Lukas's beast on b's back row, tuned to a sure kill for this test.
+    // Lukas's beast, fed past any knight's hp, so its first hit is a sure kill.
     b.commander = 'lukas'; // set, not picked: a bot already rolled a random commander
+    b.beast = { exp: 0, atk: 1e6, ap: 0, hp: 0 };
     b.board.fill(null);
-    b.board[17] = { uid: 9, defId: 'divinebeast', star: 1 };
-    b.board[3] = { uid: 8, defId: 'knight', star: 1 };
+    b.board[3] = { uid: 9, defId: 'divinebeast', star: 1 };
     a.commander = null;
     a.board[3] = { uid: 1, defId: 'knight', star: 1 };
     a.items = [{ uid: 74, id: 'wintercrown', tier: 1, holder: 1 }];
-    const saved = LUKAS.innate.damage;
-    LUKAS.innate.damage = 5; // 500% of max hp
-    try {
-      const r = simulateCombat({ rng: 1 }, a, b);
-      const me = r.fighters.find((f) => f.side === 0)!.id;
-      const beam = r.events.find((e) => e.type === 'effect' && e.effect === 'divinebeast' && e.target === me);
-      expect(beam?.type === 'effect' && beam.hp).toBe(1);
-      expect(r.events.some((e) => e.type === 'buff' && e.effect === 'freeze' && e.id === me && e.t === 0)).toBe(true);
-      expect(r.events.some((e) => e.type === 'death' && e.id === me && e.t === 0)).toBe(false);
-    } finally {
-      LUKAS.innate.damage = saved;
-    }
+    const r = simulateCombat({ rng: 1 }, a, b);
+    const me = r.fighters.find((f) => f.side === 0)!.id;
+    const hit = r.events.find((e) => (e.type === 'attack' || e.type === 'effect') && e.target === me && e.damage > 0);
+    expect(hit && 'hp' in hit && hit.hp).toBe(1);
+    expect(r.events.some((e) => e.type === 'buff' && e.effect === 'freeze' && e.id === me && e.t === hit!.t)).toBe(true);
+    expect(r.events.some((e) => e.type === 'death' && e.id === me && e.t <= hit!.t)).toBe(false);
   });
 });
 

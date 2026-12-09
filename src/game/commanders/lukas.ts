@@ -1,28 +1,29 @@
 import { pct } from '../traits/format';
 import type { BeastPower, CommanderDef } from './types';
 
-// Tune with `bun run balance`.
+// Tune with `bun run balance`. The beast's own stats and skill: units.ts (divinebeast) and skills/beastMaul.ts.
 export const LUKAS = {
-  innate: { damage: 0.4, stun: 2.5, frontRow: false, shred: 0.8, shredSeconds: 10 } satisfies BeastPower,
-  card: { damage: 0.6, stun: 2.5, frontRow: true, shred: 0.8, shredSeconds: 10 } satisfies BeastPower,
+  innate: { every: 3, share: 0.15, gold: [2, 4] } satisfies BeastPower,
+  card: { every: 3, share: 0.15, gold: [2, 4], buff: 0.35 } satisfies BeastPower,
+  cardGold: 12,
+  stars: [4, 10], // exp the beast needs for 2★ and 3★
 };
 
-const back = (b: BeastPower) =>
-  `From the back two rows, when a fight starts it beams the 3x3 with the most enemies: ${pct(b.damage)} of their max HP as magic damage, and a ${b.stun}s stun.`;
-
+const b = LUKAS.innate;
 export const lukas: CommanderDef = {
   id: 'lukas',
   name: 'Lukas',
   icon: '🦁',
-  title: 'Keeper of the Divine Beast',
-  desc: `Summons a Divine Beast onto your board (it takes no slot). ${back(LUKAS.innate)} Then it vanishes until the next fight.`,
+  title: 'Keeper of the Sacred Beast',
+  desc:
+    `Summons a Sacred Beast to fight for you (a 3-gold hero's stats; it takes no slot). Every ${b.every} rounds you can feed it a 1-star hero: ` +
+    `it gains ${pct(b.share)} of that hero's attack, magic attack and max HP, you get ${b.gold[0]}-${b.gold[1]}x the hero's cost in gold, ` +
+    `and it gains the cost as exp. It reaches 2★ at ${LUKAS.stars[0]} exp and 3★ at ${LUKAS.stars[1]}.`,
   innate: { beast: LUKAS.innate },
   card: {
     name: 'Vanguard Beast',
     icon: '🌟',
-    selfDesc:
-      `Your Divine Beast hits for ${pct(LUKAS.card.damage)} of max HP, and may stand on the front row: ` +
-      `from there it hits the 3 tiles right ahead of it instead, without the stun, but tears their armor and magic resist by ${pct(LUKAS.card.shred)} for ${LUKAS.card.shredSeconds}s.`,
-    self: { beast: LUKAS.card },
+    selfDesc: `Gain ${LUKAS.cardGold} gold now. Your Sacred Beast gets +${pct(LUKAS.card.buff)} max HP, attack and magic attack.`,
+    self: { beast: LUKAS.card, pickGold: LUKAS.cardGold },
   },
 };

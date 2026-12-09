@@ -1,4 +1,4 @@
-import { beastOf, BEAST_PIECE, markedUid, powersOf, protectedUids, type BeastPower, type DuelPower, type IceArrowPower, type WardPower } from './commanders';
+import { markedUid, powersOf, protectedUids, type DuelPower, type IceArrowPower, type WardPower } from './commanders';
 import { CELLS, mountCell, riderCell } from './mount';
 import { DISCO_FEVER, discoOf, DIVINE_EXECUTION, executeOf, sharpArmoryOf } from './powerCards';
 import { AFTERSHOCK, BLAZING_VALOR, KINDRED_FLAMES, CRITICAL_SPELLCRAFT, CUTTHROAT, HAIL_OF_SHOTS, KO_PUNCH, PERKS, perksOf, STAR_CHORUS, WHIRL_OF_CARNAGE, antiHealOf, ASTRAL_JUDGEMENT, attackManaOf, CRUSHING_CLAW, crushingClawOf, judgementOf, DARK_BLADE_SECONDS, dragonShieldOf, fortifyOf, BERSERK_SECONDS, berserkOf, kamikazeOf, backManaOf, castRefundOf, sharpshooterOf } from './powerCards';
@@ -91,9 +91,7 @@ export type CombatEvent =
   | { t: number; type: 'buff'; id: number; by: number; effect: string; until?: number } // until: timed buffs only
   // A member's trait trigger fired: it may have warped to (x, y) and healed `heal`.
   | { t: number; type: 'trigger'; trait: string; id: number; x: number; y: number; hp: number; heal: number }
-  | { t: number; type: 'death'; id: number }
-  // A commander piece (the Divine Beast) shows up where it stands on `side`'s board, fires, and is gone.
-  | { t: number; type: 'piece'; defId: string; side: Side; x: number; y: number };
+  | { t: number; type: 'death'; id: number };
 
 export interface CombatResult {
   fighters: Fighter[]; // starting positions
@@ -286,8 +284,7 @@ function deploy(p: Player, side: Side, levels: TraitLevels, scale: number, chose
   const tiles = traitTiles(levels);
   const allStats = fieldStats(p, levels, chosen, scale);
   p.board.forEach((u, slot) => {
-    // Commander pieces never fight (see fireBeasts).
-    if (!u || UNIT_BY_ID[u.defId].piece) return;
+    if (!u) return;
     // A rider + mount pair fights as the rider (its hp, mana, skill, items; Frost Rider's share of the mount's attack and HP is in
     // its stats) standing on the mount's cell. The mount itself never fights.
     // shortcut: the mount's items do nothing while it's ridden; give them to the pair if the rules say so.
@@ -2082,67 +2079,6 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     }
   }
 
-  // Commander beasts (see commanders/): each fires once from where it stands, then is gone.
-  function fireBeasts(): void {
-    [home, away].forEach((p, side) => {
-      const power = beastOf(p);
-      const cell = p.board.findIndex((u) => u?.defId === BEAST_PIECE);
-      if (!power || cell < 0) return;
-      const front = Math.floor(cell / BOARD_COLS) === 0 && power.frontRow;
-      fireBeast(side as Side, boardToGrid(side as Side, cell), power, front);
-    });
-  }
-  function fireBeast(side: Side, at: Point, power: BeastPower, front: boolean): void {
-    const enemyAt = (p: Point) => {
-      if (p.x < 0 || p.y < 0 || p.x >= GRID_W || p.y >= GRID_H) return null;
-      const id = occupied[gridIndex(p)];
-      return id >= 0 && fighters[id].side !== side && fighters[id].hp > 0 ? fighters[id] : null;
-    };
-    let cells: Point[];
-    if (front) {
-      // The 3 tiles right ahead of it.
-      const y = at.y + (side === 0 ? -1 : 1);
-      cells = [-1, 0, 1].map((dx) => ({ x: at.x + dx, y }));
-    } else {
-      // The 3x3 with the most enemies in it (ties: the first found).
-      const square = (c: Point) => [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => ({ x: c.x + dx, y: c.y + dy })));
-      let best: { cells: Point[]; n: number } | null = null;
-      for (let x = 0; x < GRID_W; x++) {
-        for (let y = 0; y < GRID_H; y++) {
-          const sq = square({ x, y });
-          const n = sq.filter((c) => enemyAt(c)).length;
-          if (n > 0 && (!best || n > best.n)) best = { cells: sq, n };
-        }
-      }
-      if (!best) return;
-      cells = best.cells;
-    }
-    cells = cells.filter((c) => c.x >= 0 && c.y >= 0 && c.x < GRID_W && c.y < GRID_H);
-    const aim = front ? { x: at.x, y: cells[0]?.y ?? at.y } : cells[4] ?? cells[0];
-    events.push({ t: 0, type: 'piece', defId: BEAST_PIECE, side, x: at.x, y: at.y });
-    events.push({ t: 0, type: 'projectile', effect: BEAST_PIECE, from: at, to: aim, until: Math.round(0.3 * TICKS_PER_SECOND) });
-    events.push({ t: 0, type: 'ground', effect: BEAST_PIECE, cells, until: Math.round(0.5 * TICKS_PER_SECOND) });
-    for (const c of cells) {
-      const target = enemyAt(c);
-      if (!target) continue;
-      const dealt = damage(target, target.maxHp * power.damage, 'magic', null);
-      events.push({ t: 0, type: 'effect', effect: BEAST_PIECE, target: target.id, damage: dealt, hp: target.hp });
-      afterDamage(target, 0);
-      if (target.hp <= 0) continue;
-      if (front) {
-        const until = Math.round(power.shredSeconds * TICKS_PER_SECOND);
-        const entry = { effect: BEAST_PIECE, armor: target.stats.armor * power.shred, mr: target.stats.mr * power.shred, until };
-        target.debuffs.push(entry);
-        events.push({ t: 0, type: 'debuff', id: target.id, by: -1, effect: BEAST_PIECE, armor: entry.armor, mr: entry.mr, until });
-      } else {
-        const until = Math.round(power.stun * TICKS_PER_SECOND);
-        if (until <= target.stunnedUntil || target.ccImmuneUntil > 0) continue;
-        target.stunnedUntil = until;
-        events.push({ t: 0, type: 'stun', id: target.id, by: -1, until });
-      }
-    }
-  }
-
   function advance(f: SimFighter, target: SimFighter, t: number): void {
     const step = stepToward(occupied, f, target, f.stats.range);
     if (!step) return;
@@ -2168,7 +2104,6 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     fireDisco(0);
     fireRowBuffs();
     fireProvoke();
-    fireBeasts();
     fireSheep();
     firePlunder();
     // Skill passives, from the starting positions; ones that move the unit last.

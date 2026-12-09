@@ -5,16 +5,23 @@ import type { Term } from './terms';
 // picks one commander card; a card does one thing for its own commander (an upgrade) and another for
 // anyone else (usually that commander's innate power).
 
-// Lukas's power: a divine beast placed on the board (taking no slot) that fires once when a fight
-// starts, then vanishes. From the back two rows it beams the 3x3 with the most enemies, stunning
-// them; from the front row (only once `frontRow` is unlocked) it hits the 3x1 right ahead of it and
-// tears their armor and magic resist.
+// Lukas's power: a Sacred Beast that fights for the player, taking no slot (see beast.ts). Every `every`
+// rounds the player may feed it a 1-star hero: it takes `share` of that hero's attack, magic attack and
+// max hp, the player gets `gold` (min-max) times the hero's cost, and it gains the cost as exp.
 export interface BeastPower {
-  damage: number; // share of each target's max hp, as magic damage
-  stun: number; // seconds, back-row beam
-  frontRow: boolean; // may stand on the front row
-  shred: number; // front-row shot: share of armor and magic resist removed
-  shredSeconds: number;
+  every: number;
+  share: number;
+  gold: [number, number];
+  buff?: number; // Lukas's card: + share of its attack, magic attack and max hp
+}
+
+// Odette's blessing: `offer` factions (ones that go up to 10) to pick one from, once. It counts one more
+// (Odette herself), and its members get `hp` and `hybridAtk` shares by its count: index 0 = 2, the last for
+// that count and up.
+export interface BlessingPower {
+  offer: number;
+  hp: number[];
+  hybridAtk: number[];
 }
 
 // Kagura's umbrella: during preparation the player marks one hero (Player.marks.ward). The first time it
@@ -51,7 +58,9 @@ export interface ProtectPower {
 export interface CommanderPower {
   boxPerks?: BoxPower; // Vex: Box round gold, a bonus pick and a free item copy
   boxBonus?: number; // Vex's card: one more bonus pick on each of the first this many Box rounds
-  beast?: BeastPower;
+  beast?: BeastPower; // Lukas: the Sacred Beast
+  blessing?: BlessingPower; // Odette: a blessed faction (see odette.ts in game/)
+  blessingReward?: { at: number; tiers: number[] }; // Odette's card: at this count of the blessed faction, one hero of each cost, once
   ward?: WardPower;
   boost?: BoostPower;
   protect?: ProtectPower;

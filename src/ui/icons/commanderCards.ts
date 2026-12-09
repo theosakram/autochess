@@ -232,4 +232,12 @@ export const COMMANDER_CARD_SVGS: Record<string, string> = {
       line('M46 20c8-2 13 3 13 9', '#8a93a6', 3.5) +
       `<circle cx="46" cy="20" r="4" fill="#dfe6f0"/>`,
   ),
+  // Odette, Swan Song: a pink ribbon bow with a gold coin at its knot.
+  odette: svg(
+    `<path d="M28 34L16 58l7-3 4 6 6-25z" fill="#d94f8a"/>` +
+      `<path d="M36 34l12 24-7-3-4 6-6-25z" fill="#d94f8a"/>` +
+      `<path d="M30 30C20 18 6 16 6 26s14 12 24 6z" fill="#ff8fbf"/>` +
+      `<path d="M34 30c10-12 24-14 24-4s-14 12-24 6z" fill="#ff8fbf"/>` +
+      `<circle cx="32" cy="31" r="7" fill="#ffd23f"/><circle cx="32" cy="31" r="3" fill="#f2a516" stroke="none"/>`,
+  ),
 };

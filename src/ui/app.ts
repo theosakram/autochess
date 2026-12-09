@@ -35,6 +35,7 @@ import {
   poolHtml,
   johnnieOfferHtml,
   altarPickHtml,
+  feedPickHtml,
   ritualPickHtml,
   blessPickHtml,
   essenceAltarHtml,
@@ -117,6 +118,7 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
   let legendOpen = localStorage.getItem('legendOpen') !== '0'; // the HUD's round icons, under the timer bar
   // Which of Dyroth's altars has its hero picker open.
   let altarOpen: AltarKey | null = null;
+  let feedOpen = false; // Lukas's Sacred Beast picker
   let demonAltarOpen: DemonAltarKey | null = null; // Dracula's altar modal
   let altarSpin: AltarSpin | null = null; // its draw playing out, after a discard
   let spinTimer = 0;
@@ -401,6 +403,7 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
       enhancerOpen && p.enhancers ? enhancerPickHtml(p) : '',
       gloveOpen && p.gloves?.includes(gloveOpen) ? glovePickHtml(p, gloveOpen) : '',
       altarOpen ? altarPickHtml(p, altarOpen) : '',
+      feedOpen && powersOf(p).beast ? feedPickHtml(p) : '',
       ritualOpen ? ritualPickHtml(p, ritualOpen) : '',
       blessOpen && p.twilight?.holder === null ? blessPickHtml(p) : '',
       essenceOpen && powersOf(p).essence ? essencePickHtml(p) : '',
@@ -741,6 +744,14 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
         const altar = altarOpen!;
         altarOpen = null;
         dispatch({ type: 'offer', altar, unit: Number(btn.dataset.unit) });
+      } else if (a === 'pickBlessing') {
+        dispatch({ type: 'pickBlessing', trait: btn.dataset.trait! });
+      } else if (a === 'openFeed' || a === 'closeFeed') {
+        feedOpen = a === 'openFeed';
+        render();
+      } else if (a === 'feedBeast') {
+        feedOpen = false;
+        dispatch({ type: 'feedBeast', unit: Number(btn.dataset.unit) });
       } else if (a === 'openRitual' || a === 'closeRitual') {
         ritualOpen = a === 'openRitual' ? (btn.dataset.mode as 'offer' | 'copy') : null;
         render();

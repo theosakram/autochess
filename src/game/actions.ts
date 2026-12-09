@@ -20,6 +20,8 @@ import { useDuplicator } from './duplicator';
 import { useEnhancer } from './enhancer';
 import { useGlove } from './gloves';
 import { offer, type AltarKey } from './altar';
+import { feedBeast } from './beast';
+import { pickBlessing } from './odette';
 import { pickReward, syncPlayer } from './sync';
 import { baseItemOf, cardItem, isItemCard, ITEMS } from './items';
 import { orbOptions } from './orb';
@@ -70,6 +72,8 @@ export type Action =
   | { type: 'useGlove'; glove: string; unit: number } // Pacquiao: a boxing glove on one of your heroes
   | { type: 'useEnhancer'; item: number } // item uid: enhance it with one of Minos's Enhancement Charges
   | { type: 'offer'; altar: AltarKey; unit: number } // Dyroth: offer a hero (uid) on one of his altars
+  | { type: 'feedBeast'; unit: number } // Lukas: feed a 1-star hero (uid) to the Sacred Beast
+  | { type: 'pickBlessing'; trait: string } // Odette: bless one of the factions on offer
   | { type: 'bless'; unit: number } // Lunox: place the Twilight Blessing on a hero (uid)
   | { type: 'bloodPact'; unit: number } // Alice: use a Blood Pact on a hero (uid)
   | { type: 'essenceIn'; unit: number } // Luo Yi: put a hero (uid) on the Essence Altar (swapping out any there)
@@ -429,6 +433,12 @@ function perform(state: GameState, p: Player, action: Action): Result {
 
     case 'offer':
       return result(offer(state, p, action.altar, action.unit));
+
+    case 'feedBeast':
+      return result(feedBeast(state, p, action.unit));
+
+    case 'pickBlessing':
+      return result(pickBlessing(p, action.trait));
 
     case 'bless':
       return result(bless(state, p, action.unit));

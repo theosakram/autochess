@@ -21,7 +21,7 @@ import { blessBlock, blessedUnit } from '../game/twilight';
 import { rewardText } from '../game/traits/format';
 import { claimable } from '../game/freya';
 import { shopPrice } from '../game/shop';
-import { autoHalo, beastOf, cardFace, COMMANDERS, enhanceValues, FREYA, MARKS, TERMS, markedUid, markKinds, PACQUIAO, powersOf, type MarkKind } from '../game/commanders';
+import { autoHalo, beastOf, beastStar, LUKAS, cardFace, COMMANDERS, enhanceValues, FREYA, MARKS, TERMS, markedUid, markKinds, PACQUIAO, powersOf, type MarkKind } from '../game/commanders';
 import { cardTiers, DEATH_ORACLE, TURRET_OF_GUARDIANS, interestCapOf, offeringShareOf, POWER_CARDS, canRerollPower, powerCardName, ROGUE_MERCENARY, shopOdds, SIGNATURE } from '../game/powerCards';
 import { COMMANDER_CARD_ROUND, POWER_CARD_ROUNDS, powerRoundsOf, WHEEL_RULES, POWER_TIERS, BASE_REWARD, baseReward, POOL_SIZE, CREEP_ROUND, MAX_INTEREST, stageOf, WIN_GOLD, isMonsterRound, REROLL_COST, roman, roundAt, roundLabel, STAGE_ONE_ROUNDS, STAGE_ROUNDS, stageRound, START_HP, TICKS_PER_SECOND, MAX_COMBAT_TICKS, OVERTIME_TICKS } from '../game/config';
 import { type AuraGrant, auraGrants, effectiveTier, fieldLeaders, fieldStats, heldBy, leadsOf } from '../game/inventory';
@@ -31,6 +31,7 @@ import { canDuplicate, DUPLICATOR } from '../game/duplicator';
 import { canUseEnhancer, ENHANCER } from '../game/enhancer';
 import { gloveBlock, gloveClass, GLOVES, gloveText } from '../game/gloves';
 import { MIST_WARES, mistCoins } from '../game/mistShop';
+import { feedBlock, nextFeed } from '../game/beast';
 import { ALTAR_KEYS, altarOf, altarStatus, nextTier, offerBlock, type AltarKey } from '../game/altar';
 import { orbOptions } from '../game/orb';
 import { SKILLS, type SkillDef } from '../game/skills';
@@ -38,7 +39,7 @@ import { copiesOf, findCopies, mergeSize } from '../game/merge';
 import { MAX_ITEMS_PER_UNIT } from '../game/config';
 import { boardCount, commanderGold, freeSlotCount, heroCapOf, interest, interestOf, paydayGold, roundIncome, streakBonus, levelUpCost, xpToNext } from '../game/player';
 import { adaptiveType, attackInterval, type DamageType, type StatKey, type StatMod, type Stats } from '../game/stats';
-import { fieldedMistOrbs, MECHA_TEXT, orbTraits, playerTraitCounts, playerTraits, traitCounts, traitLevel, TRAITS, unitStats } from '../game/traits';
+import { blessedTraits, fieldedMistOrbs, MECHA_TEXT, orbTraits, playerTraitCounts, playerTraits, traitCounts, traitLevel, TRAITS, unitStats } from '../game/traits';
 import type { BotLevel, BoxPrize, GameState, Item, Player, PowerTier, Unit, UnitDef, WheelRule } from '../game/types';
 import { UNIT_BY_ID, UNITS, unitPrice } from '../game/units';
 import { portraitHtml } from './portraits';
@@ -1368,7 +1369,6 @@ export function unitDetailHtml(p: Player, uid: number, chosen: Record<string, st
   const cell = slots.findIndex((u) => u?.uid === uid);
   const u = slots[cell]!;
   const def = UNIT_BY_ID[u.defId];
-  if (def.piece) return pieceDetailHtml(p, def);
   const base = unitStats(def, u.star);
   // Bench units don't fight, so only fielded ones get trait and item bonuses.
   const levels = area === 'board' ? playerTraits(p) : {};
@@ -1436,6 +1436,7 @@ export function unitDetailHtml(p: Player, uid: number, chosen: Record<string, st
         : `<button class="orb-use" data-action="mark" data-kind="${k}" data-unit="${uid}">${MARKS[k].icon} ${MARKS[k].action}</button>`,
     ),
     scoutButtonHtml(p, uid),
+    def.piece ? beastNoteHtml(p) : '',
     duelLineHtml(p, u, area === 'board' && cell === powersOf(p).duel?.cell),
     autoHalo(p) === uid ? `<p class="orb-line">${MARKS.halo.icon} Protected: the hero with the most items</p>` : '',
     p.orb?.defId === def.id ? `<p class="orb-line">🔮 Magic Orb: +1 ${TRAITS[p.orb.trait].name}${area === 'bench' ? ' (when fielded)' : ''}</p>` : '',
@@ -1478,13 +1479,13 @@ export function unitDetailHtml(p: Player, uid: number, chosen: Record<string, st
         <button class="detail-skill${skillOpen ? ' on' : ''}" data-action="toggleSkill" aria-expanded="${skillOpen}" title="Click for details"><span class="detail-skill-icon">${skillIcon(def.skill)}</span><span>${def.skill ? SKILLS[def.skill].name : 'Basic attacks'}</span></button>
         ${skillOpen ? `<div class="skill-pop">${skillHtml(def.skill, u.star, s, def.attackType ?? 'physical')}</div>` : ''}
       </div>
-      <div class="detail-sec detail-equip">
+      ${def.piece ? '' : `<div class="detail-sec detail-equip">
         <p class="detail-equip-head">Equipment</p>
         <div class="kit-slots">${detailSlots(p, uid, levels)}</div>
-      </div>
+      </div>`}
       ${notes.trim() ? `<div class="detail-sec detail-notes">${notes}</div>` : ''}
     </div>
-    <button class="unit-sell" data-action="sellUnit" data-uid="${u.uid}" aria-label="Sell for ${price} gold" title="Sell (R)"><kbd>R</kbd><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7zm4 2v8h1.6v-8zm2.4 0v8H14v-8z"/></svg><span class="sell-price"><span class="sell-coin" aria-hidden="true"></span><b>${price}</b></span></button>
+    ${def.piece ? '' : `<button class="unit-sell" data-action="sellUnit" data-uid="${u.uid}" aria-label="Sell for ${price} gold" title="Sell (R)"><kbd>R</kbd><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7zm4 2v8h1.6v-8zm2.4 0v8H14v-8z"/></svg><span class="sell-price"><span class="sell-coin" aria-hidden="true"></span><b>${price}</b></span></button>`}
   </section>`;
 }
 
@@ -1496,7 +1497,7 @@ export function orbChoiceHtml(p: Player, uid: number, season: Season): string {
   const rows = orbOptions(p.orbs[0], def.id, season)
     .map((id) => {
       const t = TRAITS[id];
-      const after = traitCounts(p.board, { defId: def.id, trait: id }, fieldedMistOrbs(p))[id] ?? 0;
+      const after = traitCounts(p.board, { defId: def.id, trait: id }, fieldedMistOrbs(p), blessedTraits(p))[id] ?? 0;
       const from = before[id] ?? 0;
       const bp = traitLevel(id, after) > traitLevel(id, from) ? ` · reaches ${t.breakpoints[traitLevel(id, after) - 1]}!` : '';
       const own = def.traits.includes(id) ? 'counts double' : 'random pick';
@@ -2152,11 +2153,13 @@ export function commanderPanelHtml(p: Player, hp: number, round = 0, open: Comma
     ${scoutLineHtml(p)}
     ${demonAltarButtonsHtml(p, round)}
     ${freyaHtml(p)}
+    ${odetteHtml(p)}
     ${mirrorBarLineHtml(p)}
     ${bloodLineHtml(p)}
     ${bountyLineHtml(p)}
     ${groveHtml(p, round)}
     ${altarsHtml(p, round)}
+    ${beastLineHtml(p, round)}
     ${ritualHtml(p)}
     ${ladderLineHtml(p)}
   </section>`;
@@ -2370,6 +2373,27 @@ function freyaHtml(p: Player): string {
   const progress = steps.length ? `<p class="commander-text freya-steps">Rewards (field the blessed role): ${steps.join('')}</p>` : '';
   return `<div class="grove"><div class="freya-roles">${chips}</div>${extra}${progress}${claims ? `<div class="grove-actions">${claims}</div>` : ''}</div>`;
 }
+
+// Odette: the factions on offer until one is blessed, then its count and what its heroes get now.
+function odetteHtml(p: Player): string {
+  const pw = powersOf(p);
+  const power = pw.blessing;
+  if (!power || !p.odette) return '';
+  const trait = p.odette.trait;
+  if (!trait) {
+    const chips = p.odette.offer
+      .map((id) => `<button class="grove-btn" data-action="pickBlessing" data-trait="${id}">${traitBadgeHtml(id)} Bless ${TRAITS[id].name}</button>`)
+      .join('');
+    return `<div class="grove"><p class="commander-text">🦢 Pick a faction to bless (once):</p><div class="grove-actions">${chips}</div></div>`;
+  }
+  const n = playerTraitCounts(p)[trait] ?? 0;
+  const i = Math.min(n - 2, power.hp.length - 1);
+  const now = n >= 2 ? `+${pctOf(power.hp[i])} max HP, +${pctOf(power.hybridAtk[i])} attack and magic attack` : 'nothing yet (needs 2)';
+  const reward = pw.blessingReward;
+  const card = reward ? ` · ${p.odette.rewarded ? '✔ heroes given' : `${reward.tiers.join('g + ')}g heroes at ${reward.at}: ${n}/${reward.at}`}` : '';
+  return `<p class="commander-card-line">🦢 Blessed: ${traitBadgeHtml(trait)} <b>${TRAITS[trait].name}</b> (${n}, Odette included) · its heroes get ${now}${card}</p>`;
+}
+const pctOf = (n: number) => `${Math.round(n * 100)}%`;
 
 // Amon's Mirror Bar (steps toward the next Mirror Device) and his card's gold. Devices go to the inventory.
 function mirrorBarLineHtml(p: Player): string {
@@ -2698,18 +2722,44 @@ function autoHaloLineHtml(p: Player): string {
   return `<p class="commander-text">${MARKS.halo.icon} Most items: <b>${u ? `${UNIT_BY_ID[u.defId].name} ${starsHtml(u)}` : 'nobody fielded'}</b></p>`;
 }
 
-// A commander's board piece (the Divine Beast): what it does and where it may stand.
-function pieceDetailHtml(p: Player, def: UnitDef): string {
-  const beast = beastOf(p);
-  const where = beast?.frontRow ? 'Any row: from the front row it fires the 3 tiles ahead instead.' : 'The back two rows only.';
-  return `<section class="unit-detail tier-${def.tier}">
-    <button class="close" data-action="closeUnit" aria-label="Close">×</button>
-    <h3>${def.name}</h3>
-    <p class="meta">Commander piece · takes no slot · can't be sold · fires once when a fight starts</p>
-    <p class="commander-text">${p.commander ? COMMANDERS[p.commander].desc : ''}</p>
-    ${p.commanderCard ? `<p class="commander-text">${cardFace(p, p.commanderCard).desc}</p>` : ''}
-    <p class="meta">Stands on: ${where}</p>
-  </section>`;
+// Lukas's Sacred Beast, in its detail card: its exp and what it has eaten.
+function beastNoteHtml(p: Player): string {
+  const b = p.beast;
+  const next = LUKAS.stars.find((n) => (b?.exp ?? 0) < n);
+  return `<p class="commander-text">🦁 <b>Sacred Beast:</b> takes no slot, can't be sold or hold items. Exp <b>${b?.exp ?? 0}</b>${next ? `/${next} for the next star` : ' (highest star)'}.${
+    b ? ` Eaten so far: +${b.atk} attack, +${b.ap} magic attack, +${b.hp} max HP (included above).` : ''
+  }</p>`;
+}
+
+// Lukas: the beast's hunger countdown and the button to feed it.
+function beastLineHtml(p: Player, round: number): string {
+  const power = beastOf(p);
+  if (!power) return '';
+  const next = nextFeed(p);
+  const ready = round >= next;
+  const last = p.beast?.last ? `<p class="commander-text">Last fed: ${UNIT_BY_ID[p.beast.last.defId].name} → <b>+${p.beast.last.gold} gold</b></p>` : '';
+  return `<div class="altar">
+    <p class="commander-text altar-line"><span>🦁 <b>Sacred Beast</b> · ${beastStar(p)}★ · exp ${p.beast?.exp ?? 0}</span>${altarRunesHtml(power.every, ready ? 1 : 0, ready ? round : next, round)}</p>
+    <button class="grove-btn" data-action="openFeed" ${ready ? '' : 'disabled'}>🦁 Feed a hero</button>${last}
+  </div>`;
+}
+
+// The hero picker for feeding the Sacred Beast: every 1-star hero, with what it gives.
+export function feedPickHtml(p: Player): string {
+  const power = beastOf(p)!;
+  const options = [...p.board, ...p.bench]
+    .flatMap((u) => (u && !feedBlock(u) ? [u] : []))
+    .map((u) => {
+      const def = UNIT_BY_ID[u.defId];
+      return `<button class="chip" data-action="feedBeast" data-unit="${u.uid}" title="${traitNames(def.traits)}">${def.name} ${starsHtml(u)} <small>${def.tier * power.gold[0]}-${def.tier * power.gold[1]}g, +${def.tier} exp</small></button>`;
+    });
+  return modalHtml(
+    'closeFeed',
+    'trait-popup',
+    `<h2 class="trait-title">🦁 Feed the Sacred Beast</h2>
+    <p class="trait-desc">The hero is gone: the beast takes ${power.share * 100}% of its attack, magic attack and max HP and its cost as exp, and you get ${power.gold[0]}-${power.gold[1]}x its cost in gold. Its copies go back to the pool, its items to your inventory.</p>
+    <div class="orb-options">${options.join('') || '<p class="meta">No 1-star hero to feed.</p>'}</div>`,
+  );
 }
 
 export function playersHtml(others: Player[], shownHp: (p: Player) => number, opponentId: string | null): string {

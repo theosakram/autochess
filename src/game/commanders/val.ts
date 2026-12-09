@@ -4,7 +4,7 @@ import type { CommanderDef, ScoutPower } from './types';
 // Tune with `bun run commanders`. Charges and the shop itself: scout.ts.
 export const VAL = {
   // A Scouted shop's own odds, per cost 1-5: the point is a shot at the 4- and 5-gold heroes of a trait.
-  scout: { levels: [5, 6, 7, 8, 9, 10], free: 1, odds: [0, 0, 20, 45, 35] } satisfies ScoutPower,
+  scout: { levels: [4, 5, 6, 7, 8, 9, 10], free: 1, odds: [0, 0, 20, 45, 35] } satisfies ScoutPower,
   card: { free: 1, gold: 1 },
 };
 

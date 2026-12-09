@@ -205,7 +205,6 @@ export const EFFECT_COLORS: Record<string, number> = {
   gift: 0xff2d2d, // Supreme Blade's execute
   plunder: 0xffc93c, // Plunderer's Claw's hook
   beastmaul: 0xc9a26b,
-  divinebeast: 0xffe9a8,
   umbrella: 0xff7eb6,
   revitalize: 0x5fe08a,
   engulf: 0xb04cff,

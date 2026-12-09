@@ -9,6 +9,7 @@ import { ritualCopyBlock, ritualOfferBlock } from './ritual';
 import { blessBlock } from './twilight';
 import { applyAction } from './actions';
 import { ALTAR_KEYS, altarStatus, offerBlock } from './altar';
+import { feedBlock, nextFeed } from './beast';
 import { COMMANDERS, markedUid, markKinds, powersOf, protectedUids } from './commanders';
 import { MAX_INTEREST, POWER_TIERS } from './config';
 import { ALTAR_REWARD_BY_ID, altarCharges, DEMON_ALTAR_KEYS } from './demonAltar';
@@ -45,6 +46,8 @@ function easyBot(state: GameState, p: Player): void {
   pickRewards(state, p);
   playJohnnie(state, p);
   playAltars(state, p);
+  playBeast(state, p);
+  playOdette(state, p);
   playTwilight(state, p);
   playBlood(state, p);
   playHarley(state, p);
@@ -277,6 +280,24 @@ export function playAltars(state: GameState, p: Player): void {
       if (!unit || !applyAction(state, p.id, { type: 'offer', altar: key, unit: unit.uid }).ok) break;
     }
   }
+}
+
+// Lukas's Sacred Beast: when hungry, it eats the priciest 1-star bench hero (never one off the board).
+export function playBeast(state: GameState, p: Player): void {
+  if (!powersOf(p).beast || state.round < nextFeed(p)) return;
+  const unit = p.bench
+    .filter((u) => u !== null && !feedBlock(u))
+    .sort((a, b) => UNIT_BY_ID[b!.defId].tier - UNIT_BY_ID[a!.defId].tier)[0];
+  if (unit) applyAction(state, p.id, { type: 'feedBeast', unit: unit.uid });
+}
+
+// Odette: bless the faction on offer with the most heroes owned (ties: the first offered).
+export function playOdette(state: GameState, p: Player): void {
+  const offer = p.odette?.trait === null ? p.odette.offer : [];
+  if (!offer.length) return;
+  const owned = (t: string) => [...p.board, ...p.bench].filter((u) => u && UNIT_BY_ID[u.defId].traits.includes(t)).length;
+  const best = offer.reduce((a, b) => (owned(b) > owned(a) ? b : a));
+  applyAction(state, p.id, { type: 'pickBlessing', trait: best });
 }
 
 // Luo Yi's altar: the best hero sitting on the bench (highest star, then cost), swapped in whenever one beats

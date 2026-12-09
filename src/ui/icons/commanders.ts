@@ -306,4 +306,13 @@ export const COMMANDER_SVGS: Record<string, string> = {
       `<path d="M35 19l8 3-8 3z" fill="#ff3b3b"/>` +
       line('M50 33c6 8 0 12 6 18', '#c9a227', 2),
   ),
+  // Odette, Swan of the Blessed Lake: a white swan on blue water, a gold crown on its head.
+  odette: svg(
+    `<path d="M4 52c8-4 16 4 28 0s20 4 28 0v8H4z" fill="#4a9eff"/>` +
+      `<path d="M14 48c0-10 10-16 22-14l6-2c-2-6-4-14-1-20 2-4 8-5 11-1 2 3 1 6-1 7-3-2-6-1-6 3 0 6 6 12 6 20 0 6-6 9-14 9H18c-3 0-4-1-4-2z" fill="#ffffff"/>` +
+      `<path d="M52 23l6 2-6 2z" fill="#f2a516"/>` +
+      `<path d="M20 44c6-6 14-6 20-2" fill="none" stroke-width="1.5"/>` +
+      `<circle cx="50" cy="19" r="1.4" fill="${OUTLINE}" stroke="none"/>` +
+      `<path d="M44 12l2-6 2 3 2-4 2 4 2-3 1 6z" fill="#ffd23f"/>`,
+  ),
 };

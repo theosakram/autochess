@@ -79,7 +79,8 @@ const hasTrait = (u: Unit, traitId: string) => UNIT_BY_ID[u.defId].traits.includ
 // Each distinct unit counts once, so duplicates don't stack a trait. An orb adds +1 to its trait
 // while its unit type is fielded.
 // The Magic Orb and any Mist orbs each add +1 to their trait while their unit type is fielded.
-export function traitCounts(board: (Unit | null)[], orb: Orb | null = null, more: Orb[] = []): Record<string, number> {
+// `bonus`: traits counted once more each, with no unit behind them (Odette's blessed faction).
+export function traitCounts(board: (Unit | null)[], orb: Orb | null = null, more: Orb[] = [], bonus: string[] = []): Record<string, number> {
   const seen = new Set<string>();
   const counts: Record<string, number> = {};
   for (const u of board) {
@@ -88,6 +89,7 @@ export function traitCounts(board: (Unit | null)[], orb: Orb | null = null, more
     for (const t of UNIT_BY_ID[u.defId].traits) counts[t] = (counts[t] ?? 0) + 1;
   }
   for (const o of orb ? [orb, ...more] : more) if (seen.has(o.defId)) counts[o.trait] = (counts[o.trait] ?? 0) + 1;
+  for (const t of bonus) counts[t] = (counts[t] ?? 0) + 1;
   return counts;
 }
 
@@ -96,9 +98,9 @@ export function traitLevel(traitId: string, count: number): number {
   return TRAITS[traitId].breakpoints.filter((b) => count >= b).length;
 }
 
-export function activeTraits(board: (Unit | null)[], orb: Orb | null = null, more: Orb[] = []): TraitLevels {
+export function activeTraits(board: (Unit | null)[], orb: Orb | null = null, more: Orb[] = [], bonus: string[] = []): TraitLevels {
   const levels: TraitLevels = {};
-  for (const [id, n] of Object.entries(traitCounts(board, orb, more))) {
+  for (const [id, n] of Object.entries(traitCounts(board, orb, more, bonus))) {
     const lvl = traitLevel(id, n);
     if (lvl > 0) levels[id] = lvl;
   }
@@ -261,9 +263,12 @@ export function unitTriggers(levels: TraitLevels, traits: Iterable<string>): { t
 }
 
 // A player's active traits: their board plus their orb.
-export const playerTraits = (p: Pick<Player, 'board' | 'orb' | 'mistOrbs' | 'twilight' | 'grants'>) => activeTraits(p.board, p.orb, fieldedMistOrbs(p));
+type Counted = Pick<Player, 'board' | 'orb' | 'mistOrbs' | 'twilight' | 'grants' | 'odette'>;
+export const playerTraits = (p: Counted) => activeTraits(p.board, p.orb, fieldedMistOrbs(p), blessedTraits(p));
 // A player's trait counts: board, Magic Orb and Mist orbs.
-export const playerTraitCounts = (p: Pick<Player, 'board' | 'orb' | 'mistOrbs' | 'twilight' | 'grants'>) => traitCounts(p.board, p.orb, fieldedMistOrbs(p));
+export const playerTraitCounts = (p: Counted) => traitCounts(p.board, p.orb, fieldedMistOrbs(p), blessedTraits(p));
+// Odette's blessed faction counts once more, Odette standing in for a hero.
+export const blessedTraits = (p: Pick<Player, 'odette'>): string[] => (p.odette?.trait ? [p.odette.trait] : []);
 // Mist orbs on fielded units, as orbs on their unit type. Each counts once, even on two copies of a type.
 // Lunox's Twilight Blessing counts the same way, while the very unit it's on is fielded.
 // The match's random trait members (Dragonslayer's) count the same way, as orbs on their hero type.
