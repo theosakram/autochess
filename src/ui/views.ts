@@ -5,10 +5,11 @@ import { raisedTier } from '../game/treasure';
 import { nextFullHouses } from '../game/tierShop';
 import { ritualCopyBlock, ritualLeft, ritualOfferBlock } from '../game/ritual';
 import { scoutBlock } from '../game/scout';
+import { canTake } from '../game/box';
 import { ALTAR_REWARD_SVGS } from './icons/altarRewards';
 import { svgImg } from './icons';
 import { WHEEL_SVGS } from './icons/wheel';
-import { CURRENT_SEASON, type Season, SEASONS, traitInSeason, unitInSeason } from '../game/seasons';
+import { CURRENT_SEASON, type Season, SEASONS, seasonOf, traitInSeason, unitInSeason } from '../game/seasons';
 import { ALTAR_REWARD_BY_ID, altarCharges, DEMON_ALTAR_KEYS, nextAltarRound, type DemonAltarKey } from '../game/demonAltar';
 import { COMMANDER_CARD_SVGS } from './icons/commanderCards';
 import { COMMANDER_SVGS } from './icons/commanders';
@@ -1134,6 +1135,11 @@ export function armoryHtml(p: Player, picked: GearPick | null = null, dragging: 
     const u = units.find((x) => x?.uid === uid);
     return u ? UNIT_BY_ID[u.defId].name : null;
   };
+  // An equipped chip in the stash: its holder's face in the corner.
+  const holderTag = (uid: number | null) => {
+    const u = units.find((x) => x?.uid === uid);
+    return u ? `<span class="stash-holder" aria-hidden="true">${portraitHtml(u.defId)}</span>` : '';
+  };
 
   const itemChip = (it: Item, inSlot: boolean) => {
     const def = ITEMS[it.id];
@@ -1146,6 +1152,7 @@ export function armoryHtml(p: Player, picked: GearPick | null = null, dragging: 
       title="${def.name} (${state})${holder ? ` on ${holder}` : ''}. ${itemText(def, tier || it.tier, p)}${grant ? ` Now: ${auraText(grant)}.` : ''}">
       <span class="item-icon">${itemIcon(def.id)}</span>${def.trait ? `<b>T${tier || it.tier}</b>` : ''}
       ${def.counted ? `<b class="item-count" title="Counter">${it.count ?? 0}</b>` : ''}
+      ${holder && !inSlot ? holderTag(it.holder) : ''}
       ${grant && !inSlot ? `<small class="aura-line">+${grant.amount}</small>` : ''}
     </div>`;
   };
@@ -1154,6 +1161,7 @@ export function armoryHtml(p: Player, picked: GearPick | null = null, dragging: 
     const selected = samePick(picked, { kind: 'orb', orb: o.uid });
     return `<div class="item-chip orb-chip${holder && !inSlot ? ' equipped' : ''}${selected ? ' selected' : ''}" data-orb="${o.uid}" title="${orbName(o.trait)}: +1 ${TRAITS[o.trait].name}${holder ? ` on ${holder}` : ''}">
       <span class="item-icon">${traitBadgeHtml(o.trait)}</span>
+      ${holder && !inSlot ? holderTag(o.holder) : ''}
     </div>`;
   };
   const magicChip = p.orbs.length
@@ -1187,7 +1195,11 @@ export function armoryHtml(p: Player, picked: GearPick | null = null, dragging: 
         <span class="item-icon">${gloveIcon(g.id, g.icon)}</span><b>${g.orLower ? `≤${g.cost}` : g.cost}</b>${n > 1 ? `<b>×${n}</b>` : ''}
       </button>`;
   });
-  const stash = [...p.items.map((it) => itemChip(it, false)), magicChip, mirrorChip, dupChip, enhChip, ...gloveChips, ...(p.mistOrbs ?? []).map((o) => mistChip(o, false))].join('');
+  // Free things on top; what's already on a hero below a divider, each with its holder's face.
+  const orbs = p.mistOrbs ?? [];
+  const free = [...p.items.filter((it) => it.holder === null).map((it) => itemChip(it, false)), magicChip, mirrorChip, dupChip, enhChip, ...gloveChips, ...orbs.filter((o) => o.holder === null).map((o) => mistChip(o, false))].join('');
+  const worn = [...p.items.filter((it) => it.holder !== null).map((it) => itemChip(it, false)), ...orbs.filter((o) => o.holder !== null).map((o) => mistChip(o, false))].join('');
+  const stash = free + (worn ? `<div class="stash-split" title="Equipped on a hero"><span>ON</span></div>${worn}` : '');
 
   // Geared heroes first (an item or a faction/role orb), then by star, then by cost; ties keep board order.
   const geared = (u: Unit) => p.items.some((it) => it.holder === u.uid) || (p.mistOrbs ?? []).some((o) => o.holder === u.uid);
@@ -1678,10 +1690,10 @@ export const WHEEL_FACES: Record<WheelRule, { name: string; desc: string; color:
   gold: { name: 'All Gold', color: '#b8892a', desc: 'Every power card is gold (III), on I-2, II-3 and III-3.' },
   economic: { name: 'Economy', color: '#2f8a55', desc: 'Every power card is gold (III) and an economic card, on I-2, II-3 and III-3.' },
   commander: { name: 'Commander', color: '#6a4fc4', desc: 'I-2 is the commander card pick. Power cards come on II-3 and III-3.' },
-  blessing1: { name: 'Blessing I', color: '#2f78b8', desc: 'I-2 deals only Badges (purple) or Blessings (gold), its tier rolled between the two. II-3 and III-3 as usual.' },
-  hero: { name: 'Hero Gift', color: '#c06a2a', desc: 'Every time you pick a power card, also gain a random 3, 4 or 5-gold hero.' },
+  blessing1: { name: 'Blessing', color: '#2f78b8', desc: 'I-2 deals only Badges (purple) or Blessings (gold), its tier rolled between the two. II-3 and III-3 as usual.' },
+  hero: { name: 'Hero Gift', color: '#c06a2a', desc: 'Every time you pick a power card, also gain a random hero: 3-gold on I-2, 4-gold on II-3, 5-gold on III-3.' },
   early: { name: 'Early Cards', color: '#3a9aa0', desc: 'Power cards come on I-2, I-3 and I-4 instead of I-2, II-3 and III-3.' },
-  blessing2: { name: 'Blessing II', color: '#b8434f', desc: 'II-3 deals only Badges (purple) or Blessings (gold), its tier rolled between the two. I-2 and III-3 as usual.' },
+  blessing2: { name: 'Synergy', color: '#b8434f', desc: 'II-3 deals only synergy cards (purple): the ones that boost a synergy, like KO Punch or Titan Uplink. I-2 and III-3 as usual.' },
 };
 export function wheelHtml(rule: WheelRule, done: boolean): string {
   const seg = 360 / WHEEL_RULES.length;
@@ -1834,7 +1846,7 @@ export function powerOfferHtml(state: GameState, p: Player): string {
       sub: 'Power card',
       tag: `<span class="card-tag tier-${offer.tier}">★ ${offer.tier[0].toUpperCase()}${offer.tier.slice(1)}</span>`,
       cls: `tier-${offer.tier}`,
-      desc: c.desc(offer.tier),
+      desc: c.desc(offer.tier, seasonOf(state)),
       take: `data-action="pickPower" data-card="${id}"`,
       reroll: left === 0 || !others ? null : `data-action="rerollPower" data-slot="${slot}"`,
       rerollWhy: others ? 'No rerolls left' : 'No other power cards left',
@@ -1989,21 +2001,22 @@ export function boxHtml(state: GameState, me: Player, shown: number, selected: n
         tag: n ? `${n} of your heroes` : '',
       };
     }
-    return { icon: '<span class="box-orb capacity" aria-label="+1"><i class="plus"></i></span>', title: 'Capacity Orb', sub: '+1 hero slot, for good', text: '', tag: '' };
+    return { icon: '<span class="box-orb capacity" aria-label="+1"><i class="plus"></i></span>', title: 'Capacity Orb', sub: '+1 hero slot, once a game', text: '', tag: '' };
   };
   const card = (i: number) => {
     const prize = box.prizes[i];
     const by = takenBy(i);
     const f = face(prize);
-    const pickable = mine && !by;
-    const cls = ['box-prize', prize.kind, by ? 'taken' : '', pickable ? 'pickable' : '', selected === i ? 'selected' : '', by && fresh === i ? 'fresh' : ''].filter(Boolean).join(' ');
+    const had = !by && !canTake(box, me, i); // a Capacity Orb, and I already took one
+    const pickable = mine && !by && !had;
+    const cls = ['box-prize', prize.kind, by || had ? 'taken' : '', pickable ? 'pickable' : '', selected === i ? 'selected' : '', by && fresh === i ? 'fresh' : ''].filter(Boolean).join(' ');
     const tier = prize.kind === 'hero' ? ` style="--tier-color: var(--tier-${UNIT_BY_ID[prize.defId].tier})"` : '';
-    return `<button class="${cls}"${tier} ${pickable ? `data-action="boxSelect" data-prize="${i}" aria-pressed="${selected === i}"` : 'disabled'} aria-label="${f.title}, ${f.sub}${by ? `, taken by ${nameOf(by)}` : ''}">
+    return `<button class="${cls}"${tier} ${pickable ? `data-action="boxSelect" data-prize="${i}" aria-pressed="${selected === i}"` : 'disabled'} aria-label="${f.title}, ${f.sub}${by ? `, taken by ${nameOf(by)}` : had ? ', you already have one' : ''}">
       ${f.tag && !by ? `<span class="box-tag">${f.tag}</span>` : ''}
       <span class="box-icon">${f.icon}</span>
       <span class="box-name"><b>${f.title}</b><small>${f.sub}</small></span>
       ${f.text ? `<span class="box-text">${f.text}</span>` : ''}
-      ${by ? `<span class="box-stamp">${by === me.id ? 'Yours' : `Taken · ${nameOf(by)}`}</span>` : ''}
+      ${by ? `<span class="box-stamp">${by === me.id ? 'Yours' : `Taken · ${nameOf(by)}`}</span>` : had ? '<span class="box-stamp">Already have one</span>' : ''}
     </button>`;
   };
   const section = (title: string, kinds: BoxPrize['kind'][], cls: string) => {
@@ -2062,7 +2075,8 @@ export function boxHtml(state: GameState, me: Player, shown: number, selected: n
 export type CommanderSection = 'innate' | 'card' | 'power1' | 'power2' | 'power3';
 
 // Its status lines and buttons always show; the two descriptions fold away behind tabs (one open at a time).
-export function commanderPanelHtml(p: Player, hp: number, round = 0, open: CommanderSection | null = null, tiers?: (PowerTier | null)[], shield = p.shield ?? 0, wheel?: WheelRule): string {
+// `min`: folded to its head and HP bar, so the panels above it get the room.
+export function commanderPanelHtml(p: Player, hp: number, round = 0, open: CommanderSection | null = null, tiers?: (PowerTier | null)[], shield = p.shield ?? 0, wheel?: WheelRule, season?: Season, min = false): string {
   if (!p.commander) return '';
   const c = COMMANDERS[p.commander];
   const card = p.commanderCard ? COMMANDERS[p.commanderCard] : null;
@@ -2104,15 +2118,20 @@ export function commanderPanelHtml(p: Player, hp: number, round = 0, open: Comma
       : open === 'card' && card
         ? `<p class="commander-text">${cardFace(p, p.commanderCard!).desc}</p>`
         : open?.startsWith('power')
-          ? ((c) => (c ? `<p class="commander-text"><b>${powerCardName(c.id, c.tier)}:</b> ${POWER_CARDS[c.id].desc(c.tier)}</p>` : ''))(p.powerCards?.[Number(open.slice(5)) - 1])
+          ? ((c) => (c ? `<p class="commander-text"><b>${powerCardName(c.id, c.tier)}:</b> ${POWER_CARDS[c.id].desc(c.tier, season)}</p>` : ''))(p.powerCards?.[Number(open.slice(5)) - 1])
           : '';
-  return `<section class="commander-panel">
-    <div class="commander-head">
+  // Something to pick: flagged on the expand button while folded.
+  const waiting = !!(p.cardOffer || p.powerOffer || p.factionOrbOffer?.length || p.itemOffer?.length || p.johnnie?.offer.length);
+  const head = `<div class="commander-head">
       <span class="commander-portrait">${commanderIcon(c.id)}</span>
       <div><b>${c.name}</b><small>${c.title}</small></div>
       <span class="commander-hp" title="Your HP${shield ? ` and commander shield (soaks damage first)` : ''}">❤️ ${hp}${shield ? ` <span class="commander-shield">🛡 ${shield}</span>` : ''}</span>
+      <button class="commander-min${min && waiting ? ' alert' : ''}" data-action="commanderMin" aria-expanded="${!min}" aria-label="${min ? 'Expand' : 'Minimize'} commander panel" title="${min ? `Expand${waiting ? ': a pick is waiting' : ''}` : 'Minimize'}">${min ? '▴' : '▾'}</button>
     </div>
-    <div class="commander-hpbar"><span style="width:${share * 100}%"></span>${shield ? `<span class="shield" style="width:${(shield / full) * 100}%"></span>` : ''}</div>
+    <div class="commander-hpbar"><span style="width:${share * 100}%"></span>${shield ? `<span class="shield" style="width:${(shield / full) * 100}%"></span>` : ''}</div>`;
+  if (min) return `<section class="commander-panel min">${head}</section>`;
+  return `<section class="commander-panel">
+    ${head}
     <div class="commander-tabs">${tabs}</div>
     ${tray}
     ${body ? `<div class="commander-fold">${body}</div>` : ''}

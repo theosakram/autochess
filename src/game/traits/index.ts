@@ -56,7 +56,7 @@ export { STARGAZER } from './stargazer';
 export { STORYWEAVER } from './storyweaver';
 export { DRAGONSLAYER } from './dragonslayer';
 export { FAIRY_TAIL } from './fairyTail';
-export { MECHA_PARTS, MECHA_TEXT, mechaLenders, TITAN, type MechaPart } from './titan';
+export { MECHA_PARTS, MECHA_TEXT, isSuperMecha, mechaLenders, TITAN, type MechaPart } from './titan';
 export { WEAPON_MASTER } from './weaponMaster';
 
 // Every trait in the game. A new trait is a new module plus one entry here.

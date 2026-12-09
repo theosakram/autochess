@@ -82,7 +82,7 @@ export const POWER_CARD_ROUNDS = [COMMANDER_CARD_ROUND, roundAt(2, EQUIPMENT_ROU
 // gold: every power card round is gold; economic: gold too, and only economic cards (ECONOMIC_CARDS) are dealt;
 // commander: I-2 is the commander card pick instead of a power card; blessing1 / blessing2: the first / second power
 // card round is purple or gold, and deals only Badges (purple) and Blessings (gold); hero: every power card pick also
-// gives a random 3, 4 or 5-gold hero; early: the power cards come on EARLY_POWER_ROUNDS instead.
+// gives a random hero, 3g on I-2, 4g on II-3, 5g on III-3; early: the power cards come on EARLY_POWER_ROUNDS instead.
 export const WHEEL_RULES = ['gold', 'economic', 'commander', 'blessing1', 'blessing2', 'hero', 'early'] as const;
 export const EARLY_POWER_ROUNDS = [roundAt(1, 2), roundAt(1, 3), roundAt(1, 4)];
 export const HERO_GIFT_COSTS = [3, 4, 5];

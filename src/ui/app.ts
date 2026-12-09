@@ -4,6 +4,7 @@ import { iconize } from './icons/emoji';
 import { applyAction, type Action } from '../game/actions';
 import type { CombatEvent } from '../game/combat';
 import { isGameOver, resolveCombat, startRound, type Fight } from '../game/game';
+import { mountCell, riderCell } from '../game/mount';
 import { closeBox } from '../game/box';
 import { isAlive } from '../game/player';
 import { TRAITS } from '../game/traits';
@@ -131,6 +132,7 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
   let bloodOpen = false; // Alice's Blood Pact picker
   // The unfolded part of the commander panel (its power's text or its card's), if any.
   let commanderOpen: CommanderSection | null = null;
+  let commanderMin = false; // the commander panel folded to its head, so the panels above get the room
   let incomeOpen = false; // the gold popover in the dock
   let skillOpen = false; // the hero card's skill popover
   let skillFor: number | null = null; // which hero it was opened on
@@ -279,7 +281,11 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
     unitClick(uid) {
       if (combat) return;
       picked = null;
-      selectUnit(uid);
+      // A rider + mount pair is drawn as the mount: its card is the rider's (the pair fights as the rider).
+      const p = me();
+      const cell = p.board.findIndex((u) => u?.uid === uid);
+      const rides = cell >= 0 ? riderCell(p.board, cell) : -1;
+      selectUnit(rides >= 0 ? p.board[rides]!.uid : uid);
     },
     // An empty cell: move the selected unit there, or put a picked-up item back down.
     cellClick(to) {
@@ -289,7 +295,10 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
         return render();
       }
       if (selectedUid === null) return;
-      const from = unitLoc(selectedUid);
+      const loc = unitLoc(selectedUid);
+      // A selected rider that's riding moves with its mount, as a drag of the pair does.
+      const under = loc?.area === 'board' ? mountCell(me().board, loc.index) : -1;
+      const from = under >= 0 ? { area: 'board' as const, index: under } : loc;
       selectedUid = null;
       if (from) dispatch({ type: 'move', from, to });
       else render();
@@ -362,7 +371,7 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
     slot('shop').innerHTML = iconize(shopDockHtml(p, state.round, combat !== null, state.chosen, incomeOpen, state.pool, new Set(lineup ? lineupGuide(lineup).map((g) => g.defId) : [])));
     slot('grave').innerHTML = iconize(`<div class="graves">${essenceAltarHtml(p)}${graveHtml(p)}${sideShopsHtml(p)}</div>`);
     // You, bottom left, right above your gold.
-    slot('commander').innerHTML = iconize(`<div class="left-commander">${commanderPanelHtml(p, shownHp(p), state.round, commanderOpen, state.powerTiers, hpBefore ? shieldBefore : (p.shield ?? 0), state.wheel)}</div>`);
+    slot('commander').innerHTML = iconize(`<div class="left-commander">${commanderPanelHtml(p, shownHp(p), state.round, commanderOpen, state.powerTiers, hpBefore ? shieldBefore : (p.shield ?? 0), state.wheel, seasonOf(state), commanderMin)}</div>`);
     slot('side').innerHTML = iconize(`<div class="side">
       ${playersHtml(
         state.players.filter((o) => o.id !== playerId),
@@ -694,6 +703,9 @@ export async function mountApp(root: HTMLElement, state: GameState, playerId: st
         render();
       } else if (a === 'toggleIncome') {
         incomeOpen = !incomeOpen;
+        render();
+      } else if (a === 'commanderMin') {
+        commanderMin = !commanderMin;
         render();
       } else if (a === 'commanderSection') {
         const section = btn.dataset.section as CommanderSection;

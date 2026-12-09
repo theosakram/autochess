@@ -1,18 +1,18 @@
 import { rewardOptions, rewardUnit } from './sync';
 import { freeCell } from './mount';
-import { BOARD_COLS, BOARD_ROWS, CARD_OFFER_SIZE, INTEREST_PER_10, MAX_INTEREST, roundAt, roundLabel, MAX_ITEMS_PER_UNIT, SHOP_ODDS, blessingRound, HERO_GIFT_COSTS, powerRoundsOf } from './config';
+import { BOARD_COLS, BOARD_ROWS, CARD_OFFER_SIZE, INTEREST_PER_10, MAX_INTEREST, roundAt, roundLabel, MAX_ITEMS_PER_UNIT, SHOP_ODDS, blessingRound, HERO_GIFT_COSTS, POWER_CARD_ROUNDS, powerRoundsOf } from './config';
 import { canClaimToBoard, gainUnit, giveStarred, giveTwoStar } from './actions';
 import { mergeUnits } from './merge';
 import { openChest } from './inventory';
 import { addXp } from './player';
 import { drawFromTier } from './shop';
 import { nextFloat, nextInt, shuffle } from './rng';
-import { enhanceItem, EQUIPMENT, ITEMS } from './items';
+import { baseItemOf, enhanceItem, EQUIPMENT, ITEMS } from './items';
 import type { StatMod } from './stats';
 import { orbTraits, TRAITS } from './traits';
 import type { GameState, Player, PowerDeal, PowerOffer, PowerTier, Star } from './types';
 import { openTreasure, raisedTier } from './treasure';
-import { CURRENT_SEASON, type Season, seasonOf, unitInSeason } from './seasons';
+import { CURRENT_SEASON, type Season, SEASONS, seasonOf, unitInSeason } from './seasons';
 import { JOHNNIE_FACTIONS, JOHNNIE_ROLES, turretId, UNIT_BY_ID, UNITS, unitPrice } from './units';
 
 // Power cards: picked on the match's power card rounds (powerRoundsOf), at the tier the match rolled for that round (blue I, purple II,
@@ -21,7 +21,7 @@ export interface PowerCardDef {
   id: string;
   name: string;
   icon: string;
-  desc: (tier: PowerTier) => string;
+  desc: (tier: PowerTier, season?: Season) => string; // season: the match's (badges name its heroes)
   tiers?: PowerTier[]; // only offered at these tiers (default: all)
   attackMana?: Record<PowerTier, number>; // heroes holding equipment: bonus mana on every basic attack
   hybridLifesteal?: Record<PowerTier, number>; // every fielded hero: lifesteal and spell lifesteal
@@ -56,6 +56,10 @@ export interface PowerCardDef {
   mercenary?: Partial<Record<PowerTier, { cost: number; damage: number; hp: number }>>; // a random hero of this cost, with a permanent buff
   backRisk?: Partial<Record<PowerTier, { hp: number; damage: number }>>; // back-row heroes: share less max hp, share more damage
   badge?: Partial<Record<PowerTier, string>>; // this trait's orb and a random 2-cost hero with it
+  badgeHero?: string; // a badge's set hero, in place of the random one (season 8's Blessings)
+  seasons?: Season[]; // only dealt in these seasons (default: all)
+  rounds?: number[]; // only dealt on these power card rounds (default: all)
+  dawnCharges?: Partial<Record<PowerTier, number>>; // Seal Dispel: added to every Dawnbreaker item's counter, owned or yet to come
   pickChests?: Partial<Record<PowerTier, number>>; // Equipment Chests on the pick (pick one of the offered equipment)
   legacy?: Partial<Record<PowerTier, number>>; // a random faction orb and this many random heroes of that faction
   twoStarRecruit?: Partial<Record<PowerTier, number>>; // a random 2★ hero of this cost, on the pick
@@ -188,10 +192,16 @@ export const ASTRAL_JUDGEMENT = { atk: 1.6, cooldown: 3 };
 export const CRUSHING_CLAW = { damage: 0.25, def: 20 };
 export const EMERGENCY_RIFT = { souls: 25, round: roundAt(3, 5) };
 export const EXCLUSIVE_OFFERING = { extra: 1, share: 0.8 };
-const NEON_ZENITH = [
-  { level: 8, unit: 'gourd' },
-  { level: 9, unit: 'alice' },
-];
+const NEON_ZENITH: Record<Season, { level: number; unit: string }[]> = {
+  7: [
+    { level: 8, unit: 'gourd' },
+    { level: 9, unit: 'alice' },
+  ],
+  8: [
+    { level: 8, unit: 'altus8' },
+    { level: 9, unit: 'valentina' },
+  ],
+};
 const TRANSMUTATION = 4;
 // Trait perks: one trait's heroes (orbs count) get a combat effect. Tune here.
 export const KO_PUNCH = { chance: 0.2, seconds: 1.5 }; // Fighters: basic attacks may stun, no cooldown
@@ -202,7 +212,17 @@ export const HAIL_OF_SHOTS = { speed: 0.5, seconds: 10 }; // Deadeyes: attack sp
 export const STAR_CHORUS = { ap: 0.65, targets: 2 }; // Stargazers: on each cast, magic damage to random enemies of magic attack
 export const CUTTHROAT = { every: 4, adaptive: 1.8 }; // Hunters: every few seconds the next basic attack adds adaptive damage
 export const CRITICAL_SPELLCRAFT = { chance: 0.6, mult: 1.5 }; // Mages: skill damage may crit
-export type Perk = 'koPunch' | 'aftershock' | 'blazingValor' | 'whirlOfCarnage' | 'hailOfShots' | 'starChorus' | 'cutthroat' | 'criticalSpellcraft';
+export const TITAN_UPLINK = 0.1; // Titans: the super mecha gains this share of every other Titan's attack, magic attack and max hp
+export const KINDRED_FLAMES = 18; // Fairy Tail: mana to every other Fairy Tail hero when one casts
+export const GLACIAL_CHARGE = { damage: 0.1, hp: 0.05 }; // Frost Riders: a riding rider
+// The Synergy wheel's round deals only these: the cards that boost a synergy (each still only in its own season).
+export const SYNERGY_CARDS = [
+  'sealDispel', 'exclusiveOffering', 'koPunch', 'aftershock', 'blazingValor', 'whirlOfCarnage', 'hailOfShots', 'starChorus', 'cutthroat',
+  'criticalSpellcraft', 'emergencyRift', 'neonZenith', 'neonZenith8', 'titanUplink', 'kindredFlames', 'glacialCharge',
+  'valorsEmbrace', 'astralJudgement', 'crushingClaw', 'gustiwanaUnbound', // season 7's faction cards
+];
+export const SEAL_DISPEL = 5; // Dawnbreaker items: charges or stacks on their counter
+export type Perk = 'koPunch' | 'aftershock' | 'blazingValor' | 'whirlOfCarnage' | 'hailOfShots' | 'starChorus' | 'cutthroat' | 'criticalSpellcraft' | 'titanUplink' | 'kindredFlames' | 'glacialCharge';
 // The trait each perk is for.
 export const PERKS: Record<Perk, string> = {
   koPunch: 'fighter',
@@ -213,6 +233,9 @@ export const PERKS: Record<Perk, string> = {
   starChorus: 'stargazer',
   cutthroat: 'hunter',
   criticalSpellcraft: 'mage',
+  titanUplink: 'titan',
+  kindredFlames: 'fairytail',
+  glacialCharge: 'frostrider',
 };
 // Gold cards.
 export const ITEM_BUNDLE_GOLD = 10; // The Hunt, Holy Objects, Fortified: gold on top of their equipment
@@ -243,6 +266,7 @@ export const SHIELD_OF_FORTUNE = { slow: { gold: 10, shield: 30, rounds: 5 }, fa
 const itemList = (ids: string[]) => ids.map((id) => `<b>${ITEMS[id].name}</b>`).join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 // Badges: a trait's orb and one random 2-cost hero of that trait, outside the pool (two badges may give the same hero).
+// Season 7's: season 8 has its own (BLESSINGS_S8).
 export const BADGE_TRAITS = ['astral', 'gustiwana', 'skybringer', 'fighter', 'dauntless', 'defender', 'deadeye', 'necromancer', 'mage', 'hunter', 'stargazer', 'dragonaltar', 'cultoffire', 'spectre', 'weaponmaster'];
 const BADGE_COST = 2;
 // Blessings (the badges' gold version): the same orb and hero, plus this trait's item, or an Equipment Chest (null).
@@ -263,10 +287,28 @@ export const BLESSING_ITEMS: Record<string, string | null> = {
   gustiwana: null,
   skybringer: null,
 };
+// Season 8's Badges (purple) and Blessings (gold): the trait's orb and a set hero (outside the pool); a Blessing also gives
+// an item, or an Equipment Chest (null).
+export const BLESSINGS_S8: Record<string, [hero: string, item: string | null]> = {
+  defender: ['hilos', 'ancientwrath'],
+  dauntless: ['lapulapu', 'antiquecuirass'],
+  weaponmaster: ['lapulapu', 'waraxe'],
+  deadeye: ['irina8', 'berserkerfury'],
+  stargazer: ['selena', 'purplebuff'],
+  hunter: ['siyunyin8', 'wintercrown'],
+  mage: ['zhuxin', 'spellbladetalisman'],
+  fighter: ['marsha', 'goldenstaff'],
+  titan: ['hellcat', null],
+  necromancer: ['harley', null],
+  fairytail: ['juvia', null],
+  spectre: ['siyunyin8', null],
+  cultoffire: ['zhuxin', null],
+  dawnbreaker: ['lapulapu', null],
+};
 export const badgeHeroes = (trait: string, season: Season = CURRENT_SEASON) =>
   UNITS.filter((u) => u.tier === BADGE_COST && u.shop !== false && unitInSeason(u, season) && !u.locked && !u.piece && u.traits.includes(trait)).map((u) => u.id);
 
-// Hero cards: a 3★ hero with a permanent buff. Outside the pool: it takes no copies and selling it returns none.
+// Hero cards: a 3★ hero with a permanent buff. Outside the pool: it takes no copies and selling it returns none. Season 7 only.
 export const SIGNATURE = { atk: 0.35, hp: 0.35 };
 const HERO_CARDS: [id: string, name: string, icon: string, hero: string][] = [
   ['quakingBlow', 'Quaking Blow', '🔨', 'minos'],
@@ -554,6 +596,7 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
     name: "Valor's Embrace",
     icon: '🐉',
     tiers: ['purple'],
+    seasons: [7],
     dragonShield: { purple: VALORS_EMBRACE },
     desc: () => `When one of your heroes dies, your Dragon Altar heroes gain a shield of <b>${VALORS_EMBRACE * 100}%</b> of its max HP.`,
   },
@@ -625,6 +668,7 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
     name: 'Astral Judgement',
     icon: '🌠',
     tiers: ['purple'],
+    seasons: [7],
     judgement: { purple: true },
     desc: () =>
       `When your Astral Sovereign's skill hits enemies, a Judgement Bolt strikes each of them for <b>${ASTRAL_JUDGEMENT.atk * 100}%</b> of its hybrid attack as pure damage (once every ${ASTRAL_JUDGEMENT.cooldown}s).`,
@@ -634,6 +678,7 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
     name: 'Crushing Claw',
     icon: '🦅',
     tiers: ['purple'],
+    seasons: [7],
     crushingClaw: { purple: true },
     desc: () =>
       `Your Skybringer lightning deals <b>${CRUSHING_CLAW.damage * 100}%</b> more damage as pure damage, and lowers the armor and magic resist of the enemies it hits by <b>${CRUSHING_CLAW.def}</b>.`,
@@ -664,6 +709,7 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
     name: 'Gustiwana Unbound',
     icon: '🔓',
     tiers: ['purple'],
+    seasons: [7],
     enhances: { purple: GUSTIWANA_UNBOUND.items },
     pickRefreshes: { purple: GUSTIWANA_UNBOUND.refreshes },
     desc: () =>
@@ -684,13 +730,61 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
       } satisfies PowerCardDef,
     ]),
   ),
-  neonZenith: {
-    id: 'neonZenith',
-    name: 'Neon Zenith',
-    icon: '🌃',
+  // Neon Zenith: a card per season (its heroes are the season's).
+  ...Object.fromEntries(
+    SEASONS.map((season): [string, PowerCardDef] => {
+      const id = season === 7 ? 'neonZenith' : `neonZenith${season}`;
+      const gifts = NEON_ZENITH[season];
+      return [
+        id,
+        {
+          id,
+          name: 'Neon Zenith',
+          icon: '🌃',
+          tiers: ['purple'],
+          seasons: [season],
+          chestTriggers: { purple: gifts.map(({ level, unit }) => ({ level, unit })) },
+          desc: () => `Gain ${gifts.map(({ level, unit }) => `<b>${UNIT_BY_ID[unit].name}</b> on reaching level ${level}`).join(' and ')}.`,
+        },
+      ];
+    }),
+  ),
+  // Season 8's faction cards.
+  sealDispel: {
+    id: 'sealDispel',
+    name: 'Seal Dispel',
+    icon: '☀',
     tiers: ['purple'],
-    chestTriggers: { purple: NEON_ZENITH.map(({ level, unit }) => ({ level, unit })) },
-    desc: () => `Gain ${NEON_ZENITH.map(({ level, unit }) => `<b>${UNIT_BY_ID[unit].name}</b> on reaching level ${level}`).join(' and ')}.`,
+    seasons: [8],
+    dawnCharges: { purple: SEAL_DISPEL },
+    desc: () => `Every Dawnbreaker item you have or will get gains <b>${SEAL_DISPEL}</b> charges or stacks (Skywrath Spear bolts, Horn of Prosperity and Direwolf's Devastator stacks).`,
+  },
+  titanUplink: {
+    id: 'titanUplink',
+    name: 'Titan Uplink',
+    icon: '⚡',
+    tiers: ['purple'],
+    seasons: [8],
+    perk: { purple: 'titanUplink' },
+    desc: () => `When a fight starts, your super mecha gains <b>${TITAN_UPLINK * 100}%</b> of the attack, magic attack and max HP of every other Titan on your board.`,
+  },
+  kindredFlames: {
+    id: 'kindredFlames',
+    name: 'Kindred Flames',
+    icon: '♨',
+    tiers: ['purple'],
+    seasons: [8],
+    perk: { purple: 'kindredFlames' },
+    desc: () => `After a Fairy Tail hero uses its skill, every other Fairy Tail hero gains <b>${KINDRED_FLAMES}</b> mana.`,
+  },
+  glacialCharge: {
+    id: 'glacialCharge',
+    name: 'Glacial Charge',
+    icon: '❄',
+    tiers: ['purple'],
+    seasons: [8],
+    perk: { purple: 'glacialCharge' },
+    desc: () => `A Frost Rider riding a mount deals <b>${GLACIAL_CHARGE.damage * 100}%</b> more damage and gains <b>${GLACIAL_CHARGE.hp * 100}%</b> max HP.`,
   },
   transmutation: {
     id: 'transmutation',
@@ -935,6 +1029,7 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
           name: `Shield of Fortune (${speed === 'slow' ? 'Slow' : 'Fast'})`,
           icon: speed === 'slow' ? '🐢' : '🐇',
           tiers: ['gold'],
+          rounds: speed === 'slow' ? [POWER_CARD_ROUNDS[0]] : POWER_CARD_ROUNDS.slice(1), // slow: I-2; fast: II-3, III-3
           pickGold: { gold: f.gold },
           pickShield: { gold: f.shield },
           fortune: { gold: f.rounds },
@@ -1011,9 +1106,10 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
           name: `${TRAITS[trait].name} Badge`,
           icon: '', // drawn: icons/powerCards.ts (medal)
           tiers: ['purple'],
+          seasons: [7],
           badge: { purple: trait },
-          desc: () =>
-            `Gain a <b>${TRAITS[trait].name} orb</b> (put it on a hero for +1 ${TRAITS[trait].name}) and a random 2-gold ${TRAITS[trait].name} hero: ${badgeHeroes(trait).map((h) => UNIT_BY_ID[h].name).join(' or ')}.`,
+          desc: (_, season) =>
+            `Gain a <b>${TRAITS[trait].name} orb</b> (put it on a hero for +1 ${TRAITS[trait].name}) and a random 2-gold ${TRAITS[trait].name} hero: ${badgeHeroes(trait, season).map((h) => UNIT_BY_ID[h].name).join(' or ')}.`,
         },
       ];
     }),
@@ -1031,10 +1127,54 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
           name: `${name} Blessing`,
           icon: '', // drawn: icons/powerCards.ts (medal)
           tiers: ['gold'],
+          seasons: [7],
           badge: { gold: trait },
           ...(item ? { pickItem: { gold: item } } : { pickChests: { gold: 1 } }),
+          desc: (_, season) =>
+            `Gain a <b>${name} orb</b> (put it on a hero for +1 ${name}), a random 2-gold ${name} hero (${badgeHeroes(trait, season).map((h) => UNIT_BY_ID[h].name).join(' or ')}), ` +
+            (item ? `and a <b>${ITEMS[item].name}</b>.` : 'and an <b>Equipment Chest</b>.'),
+        },
+      ];
+    }),
+  ),
+  // Season 8's Badges: a set hero instead of a random one.
+  ...Object.fromEntries(
+    Object.entries(BLESSINGS_S8).map(([trait, [hero]]): [string, PowerCardDef] => {
+      const id = `${trait}Badge8`;
+      const name = TRAITS[trait].name;
+      return [
+        id,
+        {
+          id,
+          name: `${name} Badge`,
+          icon: '', // drawn: icons/powerCards.ts (medal)
+          tiers: ['purple'],
+          seasons: [8],
+          badge: { purple: trait },
+          badgeHero: hero,
+          desc: () => `Gain a <b>${name} orb</b> (put it on a hero for +1 ${name}) and <b>${UNIT_BY_ID[hero].name}</b>.`,
+        },
+      ];
+    }),
+  ),
+  // Season 8's Blessings: the badge, with an item (or a chest) on top.
+  ...Object.fromEntries(
+    Object.entries(BLESSINGS_S8).map(([trait, [hero, item]]): [string, PowerCardDef] => {
+      const id = `${trait}Blessing8`;
+      const name = TRAITS[trait].name;
+      return [
+        id,
+        {
+          id,
+          name: `${name} Blessing`,
+          icon: '', // drawn: icons/powerCards.ts (medal)
+          tiers: ['gold'],
+          seasons: [8],
+          badge: { gold: trait },
+          badgeHero: hero,
+          ...(item ? { pickItem: { gold: item } } : { pickChests: { gold: 1 } }),
           desc: () =>
-            `Gain a <b>${name} orb</b> (put it on a hero for +1 ${name}), a random 2-gold ${name} hero (${badgeHeroes(trait).map((h) => UNIT_BY_ID[h].name).join(' or ')}), ` +
+            `Gain a <b>${name} orb</b> (put it on a hero for +1 ${name}), <b>${UNIT_BY_ID[hero].name}</b>, ` +
             (item ? `and a <b>${ITEMS[item].name}</b>.` : 'and an <b>Equipment Chest</b>.'),
         },
       ];
@@ -1049,6 +1189,7 @@ export const POWER_CARDS: Record<string, PowerCardDef> = {
         name,
         icon,
         tiers: ['purple'],
+        seasons: [7],
         signature: { purple: hero },
         desc: () =>
           `Gain a <b>3★ ${UNIT_BY_ID[hero].name}</b>. It permanently has <b>${SIGNATURE.atk * 100}%</b> more hybrid attack and <b>${SIGNATURE.hp * 100}%</b> more max HP.`,
@@ -1077,12 +1218,21 @@ export const powerTierAt = (state: GameState, round: number): PowerTier | undefi
 // The power cards that can be offered at `tier`.
 // The cards offered at `tier`; with a player, only those their state allows (offerIf) and never one they already
 // hold, at any tier: no card twice.
-export const powerPool = (tier: PowerTier, p?: Player): string[] =>
+// With a season: only the cards dealt in it.
+export const powerPool = (tier: PowerTier, p?: Player, season?: Season): string[] =>
   Object.keys(POWER_CARDS).filter(
     (id) =>
       (POWER_CARDS[id].tiers?.includes(tier) ?? true) &&
-      (!p || ((POWER_CARDS[id].offerIf?.(p) ?? true) && !(p.powerCards ?? []).some((c) => c.id === id))),
+      (!p || ((POWER_CARDS[id].offerIf?.(p) ?? true) && !(p.powerCards ?? []).some((c) => c.id === id))) &&
+      (!season || inSeason(id, season)),
   );
+const inSeason = (id: string, season: Season): boolean => {
+  const c = POWER_CARDS[id];
+  if (c.seasons && !c.seasons.includes(season)) return false;
+  // A random-hero badge needs a 2-gold hero of its trait in the season.
+  if (!c.badge || c.badgeHero) return true;
+  return Object.values(c.badge).every((t) => !t || badgeHeroes(t, season).length > 0);
+};
 
 // A power card round's offer. No time limit: it waits until picked, even rounds later, and a game that ends first
 // gives nothing. One still waiting when the next round comes queues that round behind it; its cards are drawn
@@ -1101,14 +1251,13 @@ export function offerPowerCards(state: GameState, p: Player): void {
 // A round's deck at a tier: every card of the tier, shuffled once, shared by every player. Offers and rerolls
 // draw from the top, so everyone at the tier is shown the same cards in the same order (skipping the ones
 // they can't take).
-// On the economic wheel, only ECONOMIC_CARDS; on a blessing wheel's round, only Badges and Blessings.
+// On the economic wheel, only ECONOMIC_CARDS; on the Blessing wheel's round, only Badges and Blessings; on the Synergy wheel's, only SYNERGY_CARDS.
 function powerDeck(state: GameState, round: number, tier: PowerTier): string[] {
-  const pool = powerPool(tier).filter(
+  const pool = powerPool(tier, undefined, seasonOf(state)).filter(
     (id) =>
       (state.wheel !== 'economic' || ECONOMIC_CARDS.includes(id)) &&
-      (round !== blessingRound(state.wheel) || !!POWER_CARDS[id].badge) &&
-      // A badge needs a 2-gold hero of its trait in the match's season (S7-only factions have none in S8).
-      (!POWER_CARDS[id].badge || Object.values(POWER_CARDS[id].badge!).every((t) => !t || badgeHeroes(t, seasonOf(state)).length > 0)) &&
+      (round !== blessingRound(state.wheel) || (state.wheel === 'blessing2' ? SYNERGY_CARDS.includes(id) : !!POWER_CARDS[id].badge)) &&
+      (!POWER_CARDS[id].rounds || POWER_CARDS[id].rounds!.includes(round)) &&
       // A hero card's hero must be in the match's season.
       Object.values(POWER_CARDS[id].signature ?? {}).every((h) => !h || unitInSeason(UNIT_BY_ID[h], seasonOf(state))),
   );
@@ -1152,20 +1301,21 @@ export function rerollPowerCard(state: GameState, p: Player, slot: number): stri
 
 export function pickPowerCard(state: GameState, p: Player, id: string): string | null {
   if (!p.powerOffer?.cards.includes(id)) return 'That card is not on offer';
-  const tier = p.powerOffer.tier;
+  const { tier, round = state.round } = p.powerOffer;
   p.powerOffer = undefined;
   gainPowerCard(state, p, id, tier);
-  if (state.wheel === 'hero') heroGift(state, p);
+  if (state.wheel === 'hero') heroGift(state, p, round);
   const next = p.powerQueue?.shift();
   if (!p.powerQueue?.length) p.powerQueue = undefined;
   if (next) dealPowerOffer(state, p, next);
   return null;
 }
 
-// The hero wheel: a random hero of a random cost out of HERO_GIFT_COSTS, free, from the pool (none if it has none or
-// there's no room).
-function heroGift(state: GameState, p: Player): void {
-  const cost = HERO_GIFT_COSTS[nextInt(state, HERO_GIFT_COSTS.length)];
+// The hero wheel: a random hero, free, from the pool, its cost set by the power card round (HERO_GIFT_COSTS
+// lines up with POWER_CARD_ROUNDS: I-2 3g, II-3 4g, III-3 5g); none if the pool has none or there's no room.
+function heroGift(state: GameState, p: Player, round: number): void {
+  const cost = HERO_GIFT_COSTS[powerRoundsOf(state.wheel).indexOf(round)];
+  if (!cost) return;
   const unit = drawFromTier(state, cost, p, (d) => unitPrice(d.id) === cost && canClaimToBoard(p, d.id));
   if (unit) gainUnit(state, p, unit, true);
 }
@@ -1199,7 +1349,7 @@ function gainPowerCard(state: GameState, p: Player, id: string, tier: PowerTier)
     giveFactionOrb(state, p, badge);
     // The hero is outside the pool: none taken, none returned when sold.
     const heroes = badgeHeroes(badge, seasonOf(state));
-    const unit = heroes[nextInt(state, heroes.length)];
+    const unit = POWER_CARDS[id].badgeHero ?? heroes[nextInt(state, heroes.length)];
     if (canClaimToBoard(p, unit)) gainUnit(state, p, unit, true, false, true);
   }
   const legacy = POWER_CARDS[id].legacy?.[tier];
@@ -1243,6 +1393,7 @@ function gainPowerCard(state: GameState, p: Player, id: string, tier: PowerTier)
     for (const e of picks) p.items.push({ uid: state.nextUid++, id: e, tier: 1, holder: null });
   }
   enhanceOwned(p); // Manic Slam and co.: the item just given, and any owned already
+  chargeOwned(p); // Seal Dispel
   const c = POWER_CARDS[id];
   p.freeRerolls = (p.freeRerolls ?? 0) + (c.pickRefreshes?.[tier] ?? 0) || p.freeRerolls; // Golden Era
   if (c.bloodRefreshes?.[tier]) p.bloodRefreshes = (p.bloodRefreshes ?? 0) + c.bloodRefreshes[tier]!;
@@ -1603,12 +1754,17 @@ export function deliverSignatures(state: GameState, p: Player): void {
 function openRift(state: GameState, p: Player, souls: number): void {
   const rule = TRAITS.necromancer.stacks!;
   p.stacks.necromancer = Math.min(rule.max, (p.stacks.necromancer ?? 0) + souls);
-  const options = rewardOptions(state, 'necromancer');
   rewardUnit(state, p, 'necromancer'); // the grave's own: rolled (or its offer rolled) if it wasn't yet
-  const taken = new Set([p.rewardUnit?.necromancer, ...(p.rewardOffer?.necromancer ?? []), p.rift?.defId]);
-  const others = options.filter((id) => !taken.has(id));
-  p.rift = { defId: others[nextInt(state, others.length)], given: false };
+  p.rift = { given: false };
   syncRift(state, p);
+}
+
+// The rift's Plane Wanderer, if it can be chosen yet: one not the grave's, nor on its offer. When the offer holds every
+// option (season 8 offers all 3), it waits for the grave's pick and takes one of the others.
+function chooseRift(state: GameState, p: Player): string | undefined {
+  const options = rewardOptions(state, 'necromancer');
+  const free = options.filter((id) => id !== p.rewardUnit?.necromancer && !(p.rewardOffer?.necromancer ?? []).includes(id));
+  return free.length ? free[nextInt(state, free.length)] : undefined;
 }
 
 // Emergency Rift: hands out the second Plane Wanderer once there's room, and makes it 2★ from
@@ -1616,6 +1772,8 @@ function openRift(state: GameState, p: Player, souls: number): void {
 export function syncRift(state: GameState, p: Player): void {
   const rift = p.rift;
   if (!rift) return;
+  rift.defId ??= chooseRift(state, p);
+  if (!rift.defId) return;
   if (!rift.given && (p.bench.includes(null) || freeCell(p.board) >= 0)) {
     const unit = { uid: state.nextUid++, defId: rift.defId, star: 1 as const };
     const bench = p.bench.indexOf(null);
@@ -1629,6 +1787,19 @@ export function syncRift(state: GameState, p: Player): void {
 // The items the player's cards keep enhanced (base ids).
 export const enhancedItemsOf = (p: Player): Set<string> =>
   new Set([...(p.powerCards ?? []).flatMap((c) => POWER_CARDS[c.id].enhances?.[c.tier] ?? []), ...(p.enhancedItems ?? [])]);
+// Seal Dispel: each Dawnbreaker item with a counter gets the charges once, when it's first owned with the card
+// (run on the pick and whenever items change, see syncItems).
+export function chargeOwned(p: Player): void {
+  const n = (p.powerCards ?? []).reduce((sum, c) => sum + (POWER_CARDS[c.id].dawnCharges?.[c.tier] ?? 0), 0);
+  if (!n) return;
+  for (const it of p.items) {
+    const def = ITEMS[baseItemOf(it.id)];
+    if (it.charged || def.trait !== 'dawnbreaker' || !(def.counted || def.thunderGod)) continue;
+    it.count = (it.count ?? 0) + n;
+    it.charged = true;
+  }
+}
+
 // Enhances every owned item a card says to (run on the pick and whenever items change, see syncItems).
 export function enhanceOwned(p: Player): void {
   const ids = enhancedItemsOf(p);
@@ -1651,7 +1822,7 @@ export function transmute(state: GameState, p: Player): void {
   for (const _ of due) {
     const at = (p.powerCards ?? []).findIndex((c) => POWER_CARDS[c.id].transmute);
     if (at >= 0) p.powerCards!.splice(at, 1);
-    const pool = powerPool('gold', p);
+    const pool = powerPool('gold', p, seasonOf(state));
     gainPowerCard(state, p, pool[nextInt(state, pool.length)], 'gold');
   }
 }

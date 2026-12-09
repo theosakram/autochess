@@ -6,6 +6,7 @@ import { claimEnhance, setEnhance } from './freya';
 import { bless } from './twilight';
 import { GOLD_PER_XP, REROLL_COST, SHOP_SIZE } from './config';
 import { arenaBlock, COMMANDERS, MARKS, markedUid, payCard, payCommander, pieceBlock, powersOf, rerollCard, type MarkKind } from './commanders';
+import { openTreasure, raisedTier } from './treasure';
 import { equipBlock, openChest, takeOfferedItem } from './inventory';
 import { buyMistWare, equipMistOrb, unequipMistOrb } from './mistShop';
 import { cardRolls, openTrove, rollTrove } from './luckyDice';
@@ -359,6 +360,8 @@ function perform(state: GameState, p: Player, action: Action): Result {
 
     case 'pickCard': {
       if (!p.cardOffer?.includes(action.card)) return fail('That card is not on offer');
+      // Zhu Yong: a commander card is gold, so his tier up past it is a treasure (counted before the card's own raise).
+      for (let k = raisedTier(p, 'gold').treasures; k > 0; k--) openTreasure(state, p);
       p.commanderCard = action.card;
       p.cardOffer = p.cardRerolled = undefined;
       payCard(state, p, action.card);

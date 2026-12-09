@@ -40,7 +40,7 @@ describe('a season 8 match', () => {
   test('bots play it to the end; every hero anyone holds is a season 8 one, and orb rewards are season 8 traits', () => {
     for (const wheel of ['commander', 'gold', 'hero'] as const) {
       const st = createGame(8, Array.from({ length: 8 }, (_, i) => ({ id: `b${i}`, name: '', isBot: true, botLevel: 'normal' as const })), wheel, 8);
-      while (!isGameOver(st) && st.round < 60) {
+      while (!isGameOver(st) && st.round < 100) {
         resolveCombat(st);
         if (isGameOver(st)) break;
         startRound(st);

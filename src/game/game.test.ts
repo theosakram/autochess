@@ -4,7 +4,7 @@ import { applyAction, trimBoard, type Action } from './actions';
 import { BASE_REWARD, BENCH_SIZE, COMMANDER_CARD_ROUND, EARLY_POWER_ROUNDS, HERO_GIFT_COSTS, POWER_CARD_ROUNDS, BOARD_COLS, BOARD_ROWS, FREE_UNITS, MAX_LEVEL, POOL_SIZE, REROLL_COST, SHOP_ODDS, START_LEVEL } from './config';
 import { boardCount, heroCapOf, interest, levelUpCost, roundIncome } from './player';
 import { runBot } from './bot';
-import { ECONOMIC_CARDS, POWER_CARDS } from './powerCards';
+import { ECONOMIC_CARDS, POWER_CARDS, SYNERGY_CARDS } from './powerCards';
 import { createGame, resolveCombat, rollPowerTiers, rollWheel, startRound } from './game';
 import { copiesOf } from './merge';
 import { DRAGON_ALTAR, SCAVENGER } from './traits';
@@ -483,7 +483,7 @@ describe('power card tiers', () => {
     for (const c of count) for (const tier of ['blue', 'purple', 'gold']) expect(Math.abs(c[tier] / n - 1 / 3)).toBeLessThan(0.04);
   });
 
-  test('the wheel: hero gives a 3-5 gold hero on each power card pick; early deals on I-2, I-3, I-4', () => {
+  test('the wheel: hero gives a 3g hero on the I-2 pick; early deals on I-2, I-3, I-4', () => {
     const seats = [0, 1].map((i) => ({ id: `p${i}`, name: `P${i}`, isBot: false, commander: 'lukas' }));
     const hero = createGame(3, seats, 'hero');
     while (hero.round < COMMANDER_CARD_ROUND) {
@@ -495,7 +495,7 @@ describe('power card tiers', () => {
     expect(applyAction(hero, p.id, { type: 'pickPower', card: p.powerOffer!.cards[0] }).ok).toBe(true);
     const fresh = [...p.bench, ...p.board].filter((u) => u !== null && !before.includes(u.uid));
     expect(fresh).toHaveLength(1);
-    expect(HERO_GIFT_COSTS).toContain(UNIT_BY_ID[fresh[0]!.defId].tier);
+    expect(UNIT_BY_ID[fresh[0]!.defId].tier as number).toBe(HERO_GIFT_COSTS[0]); // I-2 gives a 3g
 
     const early = createGame(3, seats, 'early');
     expect(early.powerTiers).toHaveLength(3);
@@ -530,7 +530,7 @@ describe('power card tiers', () => {
     }
     for (let seed = 0; seed < 20; seed++) for (const [wheel, k] of [['blessing1', 0], ['blessing2', 1]] as const) {
       const bless = createGame(seed, seats, wheel);
-      expect(['purple', 'gold']).toContain(bless.powerTiers![k]!);
+      expect(k ? ['purple'] : ['purple', 'gold']).toContain(bless.powerTiers![k]!);
       while (bless.round < POWER_CARD_ROUNDS[k]) {
         resolveCombat(bless);
         startRound(bless);
@@ -539,7 +539,7 @@ describe('power card tiers', () => {
       if (k) applyAction(bless, p.id, { type: 'pickPower', card: p.powerOffer!.cards[0] }); // I-2's, unrestricted
       expect(p.cardOffer).toBeUndefined();
       expect(p.powerOffer!.cards.length).toBeGreaterThan(0);
-      expect(p.powerOffer!.cards.every((id) => POWER_CARDS[id].badge?.[p.powerOffer!.tier])).toBe(true);
+      expect(p.powerOffer!.cards.every((id) => (k ? SYNERGY_CARDS.includes(id) : POWER_CARDS[id].badge?.[p.powerOffer!.tier]))).toBe(true);
     }
     const eco = createGame(3, seats, 'economic');
     while (eco.round < COMMANDER_CARD_ROUND) {

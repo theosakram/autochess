@@ -5,6 +5,7 @@
 import { hex, TRAIT_BADGES } from '../traitBadges';
 import { burst, line, MIRROR_X, OUTLINE, svg } from './commanders';
 import { ITEM_SVGS } from './items';
+import { BLESSINGS_S8 } from '../../game/powerCards';
 
 // A shape drawn about (0, 0), moved to (x, y) and scaled.
 const at = (x: number, y: number, s: number, body: string) => `<g transform="translate(${x} ${y}) scale(${s})">${body}</g>`;
@@ -395,6 +396,7 @@ const MORE: Record<string, string> = {
     [`${id}Badge`, medal(id)],
     [`${id}Blessing`, medal(id) + at(52, 52, 0.48, CHEST)],
   ])),
+  ...Object.fromEntries(Object.keys(BLESSINGS_S8).flatMap((id) => [[`${id}Badge8`, medal(id)], [`${id}Blessing8`, medal(id) + at(52, 52, 0.48, CHEST)]])),
 };
 
 export const POWER_CARD_SVGS: Record<string, string> = Object.fromEntries(Object.entries({ ...ICONS, ...MORE }).map(([id, body]) => [id, svg(body)]));

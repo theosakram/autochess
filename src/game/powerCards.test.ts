@@ -10,7 +10,7 @@ import { mergeUnits, pooledOf } from './merge';
 import { addXp, boardCount, heroCapOf, roundIncome, xpToNext } from './player';
 import { baseItemOf, enhancedId, EQUIPMENT, isEnhanced, ITEMS } from './items';
 import { canDuplicate, duplicateBlock } from './duplicator';
-import { ageTurrets, constellationOf, BADGE_TRAITS, badgeHeroes, BLAZING_VALOR, cashFortunes, gloriousClaim, checkChestTriggers, POWER_CARDS, cycleChests, cycleRefreshes, ENHANCING_CARDS, hurtExtraOf, powerMods, powerPool, riseFestivities, shopOdds } from './powerCards';
+import { ageTurrets, constellationOf, BADGE_TRAITS, BLESSINGS_S8, badgeHeroes, BLAZING_VALOR, cashFortunes, gloriousClaim, checkChestTriggers, POWER_CARDS, cycleChests, cycleRefreshes, ENHANCING_CARDS, hurtExtraOf, powerMods, powerPool, riseFestivities, shopOdds } from './powerCards';
 import { refreshShop, shopPrice } from './shop';
 import { syncPlayer } from './sync';
 import { UNIT_BY_ID, UNITS, unitPrice } from './units';
@@ -88,7 +88,8 @@ describe('power card offers', () => {
       expect(seen.has(offer.cards[0])).toBe(false);
       seen.add(offer.cards[0]);
     }
-    expect(seen.size).toBe(powerPool(offer.tier, a).length); // every card it can take, each once
+    const dealt = powerPool(offer.tier, a, 7).filter((id) => POWER_CARDS[id].rounds?.includes(offer.round!) ?? true);
+    expect(seen.size).toBe(dealt.length); // every card it can take on this round, each once
   });
 });
 
@@ -2106,13 +2107,31 @@ describe('gold cards', () => {
   });
 });
 
+test('Shield of Fortune: slow only on I-2, fast only on II-3 and III-3', () => {
+  const seats = [0, 1].map((i) => ({ id: `p${i}`, name: `P${i}`, isBot: false, commander: 'lukas' }));
+  const st = createGame(3, seats, 'gold');
+  const [a] = st.players;
+  for (const [k, round] of POWER_CARD_ROUNDS.entries()) {
+    while (st.round < round) {
+      resolveCombat(st);
+      startRound(st);
+    }
+    a.powerOffer!.rerolls = -100; // unlimited, to drain the deck
+    const shown = new Set(a.powerOffer!.cards);
+    while (applyAction(st, a.id, { type: 'rerollPower', slot: 0 }).ok) shown.add(a.powerOffer!.cards[0]);
+    expect([shown.has('shieldOfFortuneSlow'), shown.has('shieldOfFortuneFast')]).toEqual([k === 0, k > 0]);
+    applyAction(st, a.id, { type: 'pickPower', card: a.powerOffer!.cards.find((id) => !id.startsWith('shieldOfFortune'))! });
+  }
+});
+
 describe('badges', () => {
-  test('15 badges, purple only, each with a 2-gold hero to give', () => {
+  test('15 badges, purple only, season 7 only, each with a 2-gold hero to give', () => {
     expect(BADGE_TRAITS).toHaveLength(15);
     for (const t of ['mistbender', 'scavenger', 'phasewarper', 'storyweaver', 'mooneater']) expect(BADGE_TRAITS).not.toContain(t);
     for (const t of BADGE_TRAITS) {
       const id = `${t}Badge`;
       expect(POWER_CARDS[id].name).toBe(`${TRAITS[t].name} Badge`);
+      expect(POWER_CARDS[id].seasons).toEqual([7]);
       expect(powerPool('purple')).toContain(id);
       for (const tier of ['blue', 'gold'] as const) expect(powerPool(tier)).not.toContain(id);
       expect(badgeHeroes(t).length).toBeGreaterThan(0);
@@ -2170,6 +2189,43 @@ describe('blessings', () => {
     hunter: 'wintercrown', mage: 'spellbladetalisman', deadeye: 'berserkerfury', stargazer: 'icequeenwand',
     dragonaltar: null, cultoffire: null, spectre: null, astral: null, gustiwana: null, skybringer: null,
   };
+
+  test("season 8: 14 blessings, each its trait's orb, its set S8 hero and its item or a chest; season 7's not dealt", () => {
+    expect(Object.keys(BLESSINGS_S8)).toHaveLength(14);
+    expect(BLESSINGS_S8.frostrider).toBeUndefined();
+    for (const [t, [hero, item]] of Object.entries(BLESSINGS_S8)) {
+      const state = createGame(219, SEEDS, 'commander', 8);
+      const [a] = state.players;
+      a.board.fill(null);
+      a.bench.fill(null);
+      a.items = [];
+      a.mistOrbs = [];
+      a.itemOffer = undefined;
+      a.chests = undefined;
+      const id = `${t}Blessing8`;
+      expect(POWER_CARDS[id].name).toBe(`${TRAITS[t].name} Blessing`);
+      expect(UNIT_BY_ID[hero].seasons).toContain(8);
+      a.powerOffer = { tier: 'gold', cards: [id], rerolls: 0 };
+      expect(applyAction(state, a.id, { type: 'pickPower', card: id }).ok).toBe(true);
+      expect(a.mistOrbs!.map((o) => o.trait)).toEqual([t]);
+      expect([...a.bench, ...a.board].filter((u) => u?.defId === hero)).toHaveLength(1);
+      if (item) expect(a.items.map((i) => i.id)).toEqual([item]);
+      else expect(a.itemOffer!.map((i) => ITEMS[i].group)).toEqual(['physical', expect.stringMatching(/^(magic|hybrid)$/), 'armor']); // the chest
+    }
+    // Season 8's blessing round only deals season 8's.
+    const seats = [0, 1].map((i) => ({ id: `p${i}`, name: `P${i}`, isBot: false, commander: 'lukas' }));
+    for (let seed = 0; seed < 20; seed++) expect(createGame(seed, seats, 'blessing2', 8).powerTiers![1]).toBe('purple'); // the synergy cards
+    const tiers = new Set(Array.from({ length: 20 }, (_, seed) => createGame(seed, seats, 'blessing1', 8).powerTiers![0]));
+    expect([...tiers].sort()).toEqual(['gold', 'purple']); // Badges or Blessings
+    const st = createGame(3, seats, 'blessing1', 8);
+    while (st.round < POWER_CARD_ROUNDS[0]) {
+      resolveCombat(st);
+      startRound(st);
+    }
+    const offer = st.players[0].powerOffer!;
+    expect(offer.cards.length).toBeGreaterThan(0);
+    expect(offer.cards.every((id) => id.endsWith(offer.tier === 'gold' ? 'Blessing8' : 'Badge8'))).toBe(true);
+  });
 
   test('15 blessings, gold only, named after their trait', () => {
     for (const t of BADGE_TRAITS) {

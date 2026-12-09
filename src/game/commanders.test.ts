@@ -2007,13 +2007,21 @@ describe('Zhu Yong', () => {
     offerPowerCards(state, z);
     expect(z.powerOffer!.tier).toBe('gold');
     expect(z.powerOffer!.from).toBeUndefined();
-    expect(z.treasures).toHaveLength(2);
+    expect(z.treasures).toHaveLength(1 + 2); // the card pick's, then two past gold
     expect(z.powerOffer!.cards.every((id) => powerPool('gold').includes(id))).toBe(true);
     applyAction(state, z.id, { type: 'pickPower', card: z.powerOffer!.cards[0] });
     state.round = POWER_CARD_ROUNDS[2];
     offerPowerCards(state, z);
     expect(z.powerOffer).toMatchObject({ tier: 'gold', from: 'blue' });
-    expect(z.treasures).toHaveLength(2);
+    expect(z.treasures).toHaveLength(3);
+  });
+
+  test('picking a commander card (gold) pays him a treasure for the tier past it; anyone else nothing', () => {
+    const { state, z, o } = zhuGame();
+    takeCard(state, z);
+    expect(z.treasures).toHaveLength(1);
+    takeCard(state, o);
+    expect(o.treasures).toBeUndefined();
   });
 
   test('a treasure on the commander card round', () => {

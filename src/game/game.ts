@@ -114,13 +114,14 @@ export function createGame(seed: number, seeds: PlayerSeed[], wheel: WheelRule =
 export const rollWheel = (seed: number): WheelRule => WHEEL_RULES[nextInt({ rng: (seed ^ 0x77ee1) | 0 }, WHEEL_RULES.length)];
 
 // The match's power card tiers, one independent even roll per power card round (powerRoundsOf) (all gold on the gold and
-// economic wheels; none on I-2 on the commander wheel: that's the commander card; purple or gold on a blessing wheel's round). Off its own rng stream so the rest of
+// economic wheels; none on I-2 on the commander wheel: that's the commander card; purple or gold on the Blessing wheel's round, purple on the Synergy wheel's). Off its own rng stream so the rest of
 // the game rolls exactly as before.
 export function rollPowerTiers(seed: number, wheel: WheelRule = 'commander'): (PowerTier | null)[] {
   const rng = { rng: (seed ^ 0x5eed7135) | 0 };
   return powerRoundsOf(wheel).map((r) => {
     if (r === COMMANDER_CARD_ROUND && wheel === 'commander') return null;
-    if (r === blessingRound(wheel)) return nextInt(rng, 2) ? 'gold' : 'purple';
+    // Blessing wheel: Badges (purple) or Blessings (gold). Synergy wheel: the synergy cards, all purple (the roll still made, so the others roll as before).
+    if (r === blessingRound(wheel)) return wheel === 'blessing2' ? (nextInt(rng, 2), 'purple') : nextInt(rng, 2) ? 'gold' : 'purple';
     return wheel === 'gold' || wheel === 'economic' ? 'gold' : POWER_TIERS[nextInt(rng, POWER_TIERS.length)];
   });
 }

@@ -62,6 +62,19 @@ describe('Box round', () => {
     expect(boxTurn(box)).toBeNull();
   });
 
+  test('a Capacity Orb is once a game: refused to a player who has one; bots skip it', () => {
+    const state = game(1);
+    state.players.forEach((p) => (p.boxCap = 1)); // everyone took one in an earlier box
+    state.round = roundAt(1, 4);
+    openBox(state);
+    const box = state.box!;
+    const caps = box.prizes.flatMap((x, i) => (x.kind === 'capacity' ? [i] : []));
+    expect(caps.some((i) => box.picks.includes(i))).toBe(false);
+    expect(applyAction(state, 'p0', { type: 'pickBox', prize: caps[0] }).ok).toBe(false);
+    closeBox(state);
+    expect(state.players.every((p) => p.boxCap === 1)).toBe(true);
+  });
+
   test('untaken heroes go back to the pool', () => {
     const state = game(0);
     state.players.splice(2); // two players: two picks, three heroes, so at least one is left

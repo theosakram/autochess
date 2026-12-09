@@ -4,13 +4,13 @@ import { coreHolder, essenceMods } from './essence';
 import { johnnieMods } from './johnnie';
 import { enhanceMods } from './freya';
 import { markedUid, powersOf, protectedUids } from './commanders';
-import { BASIC_ITEM_OFFER, CHEST_OFFER, MAX_ITEMS_PER_UNIT, stageOf } from './config';
+import { BASIC_ITEM_OFFER, MAX_ITEMS_PER_UNIT, stageOf } from './config';
 import { BASIC_ITEMS, baseItemOf, EQUIPMENT, ITEMS, type EquipmentGroup } from './items';
 import { nextInt, shuffle } from './rng';
 import { applyMods, type StatKey, type StatMod, type Stats } from './stats';
-import { constellationOf, DISCO_FEVER, discoStarsOf, enhanceOwned, extraOfferingsOf, offeringShareOf, powerMods, ROGUE_MERCENARY, SIGNATURE, TEAMWORK_COUNT } from './powerCards';
+import { chargeOwned, constellationOf, DISCO_FEVER, discoStarsOf, enhanceOwned, extraOfferingsOf, GLACIAL_CHARGE, offeringShareOf, perksOf, powerMods, ROGUE_MERCENARY, SIGNATURE, TEAMWORK_COUNT, TITAN_UPLINK } from './powerCards';
 import { riderCell, spotOf } from './mount';
-import { FROST_RIDER, fieldedMistOrbs, playerTraitCounts, playerTraits, MECHA_PARTS, mechaLenders, traitLeaders, TRAITS, unitStats, type MechaPart, type TraitLevels } from './traits';
+import { FROST_RIDER, fieldedMistOrbs, isSuperMecha, playerTraitCounts, playerTraits, MECHA_PARTS, mechaLenders, traitLeaders, TRAITS, unitStats, type MechaPart, type TraitLevels } from './traits';
 import type { GameState, Item, Player, Unit } from './types';
 import { UNIT_BY_ID } from './units';
 
@@ -82,6 +82,7 @@ export function syncItems(state: GameState, p: Player): void {
   }
   // Cards that keep items enhanced (Gustiwana Unbound, Manic Slam...): new ones included.
   enhanceOwned(p);
+  chargeOwned(p); // Seal Dispel: new Dawnbreaker items included
 }
 
 // Puts an offered item into the player's items (unequipped) and closes the offer; the next chest opens.
@@ -93,7 +94,7 @@ export function takeOfferedItem(state: GameState, p: Player, itemId: string): vo
   stageItems(state, p);
 }
 
-// A monster loot offer: one random equipment from each slot, in this order.
+// A monster loot or Equipment Chest offer: one random equipment from each slot, in this order.
 export const LOOT_SLOTS: EquipmentGroup[][] = [['physical'], ['magic', 'hybrid'], ['armor']];
 export function lootOffer(state: GameState): string[] {
   return LOOT_SLOTS.flatMap((groups) => {
@@ -103,7 +104,7 @@ export function lootOffer(state: GameState): string[] {
 }
 
 // Opens the next waiting offer, unless one is already up: the basic item pick first, then monster loot, then an
-// Equipment Chest (pick 1 of a few random equipment).
+// Equipment Chest (pick 1 of a physical, a magic or hybrid and an armor equipment).
 export function openChest(state: GameState, p: Player): void {
   if (p.itemOffer?.length) return;
   if (p.basicPending) {
@@ -126,7 +127,7 @@ export function openChest(state: GameState, p: Player): void {
   }
   if (!p.chests?.waiting) return;
   p.chests.waiting--;
-  p.itemOffer = shuffle(state, [...EQUIPMENT]).slice(0, CHEST_OFFER);
+  p.itemOffer = lootOffer(state); // like loot: a physical, a magic or hybrid, an armor
   p.offerFrom = 'chest';
 }
 
@@ -257,6 +258,7 @@ function resolveField(p: Player, levels: TraitLevels, chosen: Record<string, str
   });
   // Frost Rider: a riding rider adds a share of its mount's attack and magic attack.
   const inherit = levels.frostrider ? FROST_RIDER.inherit[levels.frostrider - 1] : 0;
+  const perks = perksOf(p);
   p.board.forEach((mount, cell) => {
     const r = riderCell(p.board, cell);
     if (!inherit || r < 0) return;
@@ -266,7 +268,22 @@ function resolveField(p: Player, levels: TraitLevels, chosen: Record<string, str
       { stat: 'ap', add: Math.round(from.ap * inherit) },
       { stat: 'hp', add: Math.round(from.hp * FROST_RIDER.hp) },
     ]));
+    // Glacial Charge: the riding pair, on top.
+    if (perks.has('glacialCharge')) {
+      const s = stats.get(rider)!;
+      stats.set(rider, applyMods(s, [{ stat: 'damageAmp', add: GLACIAL_CHARGE.damage }, { stat: 'hp', add: Math.round(s.hp * GLACIAL_CHARGE.hp) }]));
+    }
   });
+  // Titan Uplink: each super mecha gains a share of every other Titan's attack, magic attack and max hp (as they stand before it).
+  if (perks.has('titanUplink') && levels.titan) {
+    const titans = p.board.flatMap((u, cell) => (u && heroTraits(p, u, activeItems(heldBy(p, u.uid), levels)).has('titan') ? [{ u, cell, s: stats.get(u.uid)! }] : []));
+    for (const me of titans) {
+      if (!isSuperMecha(levels.titan, me.cell)) continue;
+      const others = titans.filter((o) => o !== me);
+      const sum = (k: 'atk' | 'ap' | 'hp') => Math.round(others.reduce((n, o) => n + o.s[k], 0) * TITAN_UPLINK);
+      stats.set(me.u.uid, applyMods(stats.get(me.u.uid)!, [{ stat: 'atk', add: sum('atk') }, { stat: 'ap', add: sum('ap') }, { stat: 'hp', add: sum('hp') }]));
+    }
+  }
   for (const holder of p.board) {
     if (!holder) continue;
     for (const it of heldBy(p, holder.uid)) {

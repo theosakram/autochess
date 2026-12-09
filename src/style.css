@@ -925,7 +925,15 @@ p.aura-line { margin: 2px 0 0; font-size: 12px; }
 }
 .item-chip b { color: var(--accent); }
 .item-chip small { color: var(--muted); }
-.item-chip.equipped { opacity: 0.55; }
+/* Already on a hero (the stash's lower group): greyed, with the holder's face in the corner. */
+.item-chip.equipped { border-style: dashed; background: transparent; }
+.item-chip.equipped .item-icon { opacity: 0.5; filter: grayscale(0.8); }
+.item-chip.equipped:hover .item-icon { opacity: 1; filter: none; }
+.stash-holder { position: absolute; left: -4px; top: -4px; pointer-events: none; }
+.stash-holder .portrait { display: block; width: 16px; height: 16px; border-radius: 50%; border: 1px solid #000; font-size: 10px; }
+/* Between free and equipped in the stash. */
+.stash-split { display: flex; align-items: center; gap: 2px; margin: 2px 0; color: var(--muted); font-size: 8px; font-weight: 700; letter-spacing: 0.5px; }
+.stash-split::before, .stash-split::after { content: ''; flex: 1; border-top: 1px solid #4a5060; }
 .item-chip.inactive { opacity: 0.45; }
 .item-chip.selected { box-shadow: 0 0 0 2px var(--accent); cursor: pointer; }
 .magic-chip { border-color: #c77dff; }
@@ -1406,6 +1414,22 @@ p.aura-line { margin: 2px 0 0; font-size: 12px; }
   background: linear-gradient(#2e2a20, #22201b);
 }
 .commander-head { display: flex; align-items: center; gap: 10px; }
+.commander-min {
+  flex: none;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid #5a4a24;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  cursor: pointer;
+}
+.commander-min:hover, .commander-min:focus-visible { border-color: #b8963e; color: var(--text); }
+/* Folded with a pick waiting: the button glows so it isn't missed. */
+.commander-min.alert { border-color: #ffd23f; color: #ffd23f; box-shadow: 0 0 8px #ffd23f80; }
+.commander-panel.min { padding: 8px 12px; }
 .commander-head .commander-portrait { font-size: 30px; }
 .commander-head div { display: flex; flex-direction: column; min-width: 0; }
 .commander-head small { color: var(--muted); font-size: 11px; }

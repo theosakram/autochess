@@ -76,6 +76,9 @@ export function bonusPicks(p: Player, stage: number): number {
 export const boxTurn = (box: Box): string | null => box.order[box.picks.length] ?? null;
 // Who took prize `i`, if anyone.
 export const takenBy = (box: Box, i: number): string | null => box.order[box.picks.indexOf(i)] ?? null;
+// A Capacity Orb is once a game per player (unless it's all that's left, so a turn never sticks).
+export const canTake = (box: Box, p: Player, i: number): boolean =>
+  box.prizes[i].kind !== 'capacity' || !p.boxCap || box.prizes.every((x, j) => x.kind === 'capacity' || box.picks.includes(j));
 
 export function pickBox(state: GameState, p: Player, i: number): string | null {
   const box = state.box;
@@ -83,6 +86,7 @@ export function pickBox(state: GameState, p: Player, i: number): string | null {
   if (boxTurn(box) !== p.id) return "It isn't your turn";
   if (!Number.isInteger(i) || !box.prizes[i]) return 'No such prize';
   if (box.picks.includes(i)) return 'That one is taken';
+  if (!canTake(box, p, i)) return 'You already took a Capacity Orb';
   take(state, p, i);
   runBoxBots(state);
   return null;
@@ -107,14 +111,14 @@ function take(state: GameState, p: Player, i: number): void {
   else p.boxCap = (p.boxCap ?? 0) + 1;
 }
 
-// Bots take their turns until it's a person's (or everyone has picked): capacity, then the dearest hero,
+// Bots take their turns until it's a person's (or everyone has picked): capacity (if they can), then the dearest hero,
 // then an orb, then an item.
 function runBoxBots(state: GameState): void {
   const box = state.box!;
   for (let id = boxTurn(box); id; id = boxTurn(box)) {
     const p = state.players.find((x) => x.id === id)!;
     if (!p.isBot) return;
-    const free = box.prizes.map((_, i) => i).filter((i) => !box.picks.includes(i));
+    const free = box.prizes.map((_, i) => i).filter((i) => !box.picks.includes(i) && canTake(box, p, i));
     if (!free.length) return;
     const score = (prize: BoxPrize) => (prize.kind === 'capacity' ? 100 : prize.kind === 'hero' ? 10 + UNIT_BY_ID[prize.defId].tier : prize.kind === 'orb' ? 5 : 1);
     take(state, p, free.reduce((best, i) => (score(box.prizes[i]) > score(box.prizes[best]) ? i : best)));
@@ -127,7 +131,7 @@ export function closeBox(state: GameState): void {
   if (!box) return;
   for (let id = boxTurn(box); id; id = boxTurn(box)) {
     const p = state.players.find((x) => x.id === id)!;
-    const left = box.prizes.findIndex((_, i) => !box.picks.includes(i));
+    const left = box.prizes.findIndex((_, i) => !box.picks.includes(i) && canTake(box, p, i));
     if (left < 0) break;
     take(state, p, left);
   }

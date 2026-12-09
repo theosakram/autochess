@@ -241,7 +241,7 @@ export class Stage {
           mistOrbs: (p.mistOrbs ?? []).filter((o) => o.holder === u.uid).map((o) => o.trait),
           marks: markIcons(p, u.uid),
           itemIds: p.items.filter((i) => i.holder === u.uid).map((i) => i.id),
-          selected: u.uid === view.selectedUid,
+          selected: u.uid === view.selectedUid || rider?.uid === view.selectedUid, // a pair: its card is the rider's
           hpBar: area === 'board',
           maxHp: area === 'board' ? stats.get(u.uid)?.hp : undefined,
         });

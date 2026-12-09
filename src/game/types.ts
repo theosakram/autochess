@@ -71,6 +71,7 @@ export interface Item {
   holder: number | null; // uid of the unit holding it, null = in the inventory
   loan?: true; // Fully Armed: lent for this round's fight only, taken back after it
   count?: number; // an item's counter, kept across fights (Supreme Blade's executions)
+  charged?: true; // Seal Dispel's charges already added to its counter
 }
 
 // An applied Magic Orb: every fielded unit of this type adds +1 to this trait.
@@ -121,7 +122,7 @@ export interface Player {
   powerCards?: { id: string; tier: PowerTier }[]; // power cards picked (see powerCards.ts)
   chestTriggers?: import('./powerCards').ChestTrigger[]; // Counter Action, Apex Weaponry: chests waiting on a condition
   signatures?: string[]; // hero cards' 3★ heroes waiting for room
-  rift?: { defId: string; given: boolean }; // Emergency Rift: the second Plane Wanderer (handed out once there's room)
+  rift?: { defId?: string; given: boolean }; // Emergency Rift: the second Plane Wanderer (none yet: waiting for the grave's pick; handed out once there's room)
   levelCap?: number; // Territory Agreement: the highest level this player can reach
   transmutes?: number[]; // Transmutation: the rounds its cards turn into random gold cards
   refreshCycles?: { every: number; from: number }[]; // Adequate Stock: a free shop refresh every `every` rounds after round `from`

@@ -1,7 +1,7 @@
 import { beastOf, BEAST_PIECE, markedUid, powersOf, protectedUids, type BeastPower, type DuelPower, type IceArrowPower, type WardPower } from './commanders';
 import { CELLS, mountCell, riderCell } from './mount';
 import { DISCO_FEVER, discoOf, DIVINE_EXECUTION, executeOf, sharpArmoryOf } from './powerCards';
-import { AFTERSHOCK, BLAZING_VALOR, CRITICAL_SPELLCRAFT, CUTTHROAT, HAIL_OF_SHOTS, KO_PUNCH, PERKS, perksOf, STAR_CHORUS, WHIRL_OF_CARNAGE, antiHealOf, ASTRAL_JUDGEMENT, attackManaOf, CRUSHING_CLAW, crushingClawOf, judgementOf, DARK_BLADE_SECONDS, dragonShieldOf, fortifyOf, BERSERK_SECONDS, berserkOf, kamikazeOf, backManaOf, castRefundOf, sharpshooterOf } from './powerCards';
+import { AFTERSHOCK, BLAZING_VALOR, KINDRED_FLAMES, CRITICAL_SPELLCRAFT, CUTTHROAT, HAIL_OF_SHOTS, KO_PUNCH, PERKS, perksOf, STAR_CHORUS, WHIRL_OF_CARNAGE, antiHealOf, ASTRAL_JUDGEMENT, attackManaOf, CRUSHING_CLAW, crushingClawOf, judgementOf, DARK_BLADE_SECONDS, dragonShieldOf, fortifyOf, BERSERK_SECONDS, berserkOf, kamikazeOf, backManaOf, castRefundOf, sharpshooterOf } from './powerCards';
 import { essenceTriggers } from './essence';
 import { stageOf, BOARD_COLS, BOARD_ROWS, MANA_PER_ATTACK, MANA_PER_HIT_TAKEN, MAX_COMBAT_TICKS, MAX_ITEMS_PER_UNIT, MOVE_TICKS, OVERTIME, OVERTIME_TICKS, TICKS_PER_SECOND } from './config';
 import { boardToGrid, dist, GRID_H, GRID_W, gridIndex, safestCell, stepToward, type Side, type Point } from './grid';
@@ -147,6 +147,7 @@ interface SimFighter extends Fighter {
     chorus: boolean;
     cutthroat: number | null; // the tick its next enhanced attack is ready
     spellCrit: boolean;
+    kindred: boolean; // Kindred Flames: a Fairy Tail hero (gives and gets the mana)
   };
   judgement: { readyAt: number; tick: number } | null; // Astral Judgement (an Astral Sovereign): next ready tick, and the tick it last fired
   fortify: number; // Fortified Defense: shield it gives itself and its left/right neighbours at the start
@@ -402,6 +403,7 @@ function deploy(p: Player, side: Side, levels: TraitLevels, scale: number, chose
           chorus: has('starChorus'),
           cutthroat: has('cutthroat') ? Math.round(CUTTHROAT.every * TICKS_PER_SECOND) : null,
           spellCrit: has('criticalSpellcraft'),
+          kindred: has('kindredFlames'),
         };
       })(synergies),
       judgement: judgementOf(p) && leadsOf(p, levels, u.uid).includes('astral') ? { readyAt: 0, tick: -1 } : null,
@@ -951,9 +953,10 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
     }
   }
 
-  // Whirl of Carnage and Star Chorus: what a cast sets off.
+  // Whirl of Carnage, Star Chorus and Kindred Flames: what a cast sets off.
   function castPerks(f: SimFighter): void {
     if (f.hp <= 0) return;
+    if (f.perks.kindred) for (const a of fighters) if (a !== f && a.side === f.side && a.hp > 0 && a.perks.kindred) gainMana(a, KINDRED_FLAMES);
     if (f.perks.whirl) {
       const hit = fighters.filter((e) => e.side !== f.side && e.hp > 0 && dist(e, f) <= 1);
       for (const e of hit) {
@@ -1589,7 +1592,7 @@ export function simulateCombat(rng: { rng: number }, home: Player, away: Player,
         regen: 0,
         berserk: null,
         kamikaze: 0,
-        perks: { ko: false, quakes: null, valor: null, whirl: false, hail: null, chorus: false, cutthroat: null, spellCrit: false },
+        perks: { ko: false, quakes: null, valor: null, whirl: false, hail: null, chorus: false, cutthroat: null, spellCrit: false, kindred: false },
         judgement: null,
         fortify: 0,
         dragonShield: 0,
